@@ -26,13 +26,25 @@ export function WrappedCards({ logs, tracks, accentRgb }: WrappedCardsProps) {
     return Array.from(years).sort((a, b) => b - a);
   }, [logs]);
 
-  const [selectedYear, setSelectedYear] = useState<number>(availableYears[0]);
+  const latestLoggedYear = useMemo(() => {
+    if (logs.length === 0) return new Date().getFullYear();
+    let maxYear = -Infinity;
+    for (const log of logs) {
+      const y = new Date(log.timestamp).getFullYear();
+      if (y > maxYear) maxYear = y;
+    }
+    return maxYear;
+  }, [logs]);
+
+  const [selectedYear, setSelectedYear] = useState<number | null>(null);
   const [cardIndex, setCardIndex] = useState(0);
   const pointerStartX = useRef<number | null>(null);
 
+  const activeYear = selectedYear ?? latestLoggedYear;
+
   const summary = useMemo(
-    () => buildWrappedSummary(logs, tracks, selectedYear),
-    [logs, tracks, selectedYear],
+    () => buildWrappedSummary(logs, tracks, activeYear),
+    [logs, tracks, activeYear],
   );
 
   const totalCards = 5;
@@ -79,7 +91,7 @@ export function WrappedCards({ logs, tracks, accentRgb }: WrappedCardsProps) {
 
         <select
           aria-label="Select wrapped year"
-          value={selectedYear}
+          value={activeYear}
           onChange={(e) => {
             setSelectedYear(Number(e.target.value));
             setCardIndex(0);
@@ -96,7 +108,7 @@ export function WrappedCards({ logs, tracks, accentRgb }: WrappedCardsProps) {
 
       {summary.totalPlays === 0 ? (
         <p className="py-12 text-center text-xs text-zinc-500">
-          Play tracks in {selectedYear} to generate your swipeable Wrapped story cards.
+          Play tracks in {activeYear} to generate your swipeable Wrapped story cards.
         </p>
       ) : (
         <div

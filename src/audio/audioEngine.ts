@@ -446,6 +446,9 @@ export class AudioEngine {
       if (deck.track.duration === 0 && Number.isFinite(audio.duration) && audio.duration > 0) {
         const resolvedDuration = audio.duration;
         deck.track = { ...deck.track, duration: resolvedDuration };
+        if (this.activeSession?.track.id === deck.track.id) {
+          this.activeSession.track = deck.track;
+        }
         void db.tracks.update(deck.track.id, { duration: resolvedDuration });
         this.callbacks.onTrackDurationResolved?.(deck.track.id, resolvedDuration);
       }
