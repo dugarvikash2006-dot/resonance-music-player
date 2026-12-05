@@ -67,6 +67,7 @@ export function App() {
   const [listeningLogs, setListeningLogs] = useState<ListeningLogRecord[]>([]);
   const [tasteWeights, setTasteWeights] = useState<TasteWeightRecord[]>([]);
   const [cachedLyricsIds, setCachedLyricsIds] = useState<Set<string>>(new Set());
+  const [lyricsRevision, setLyricsRevision] = useState(0);
   const [isOnline, setIsOnline] = useState<boolean>(
     typeof navigator !== 'undefined' ? navigator.onLine : true,
   );
@@ -170,6 +171,7 @@ export function App() {
           prev.map((item) => (item.id === res.updatedTrack.id ? res.updatedTrack : item)),
         );
         if (res.lyricsUpdated) {
+          setLyricsRevision((n) => n + 1);
           setCachedLyricsIds((prev) => {
             const next = new Set(prev);
             next.add(res.updatedTrack.id);
@@ -709,6 +711,7 @@ export function App() {
             <LyricsPanel
               track={snapshot.currentTrack}
               currentTime={snapshot.currentTime}
+              lyricsRevision={lyricsRevision}
               onSeek={(seconds) => engineRef.current?.seek(seconds)}
               onRefreshMetadataAndLyrics={async (target) => {
                 const res = await enrichTrack(target, { forceRetry: true });

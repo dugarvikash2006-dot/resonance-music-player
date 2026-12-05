@@ -2,7 +2,7 @@ import { db, type EnrichmentStatus, type TrackRecord } from '../db/db';
 import { getLyricsForTrack } from './lyrics';
 import { looksLikeMessyTitle, lookupTrackMetadata } from './metadataLookup';
 
-export const ENRICHMENT_VERSION = 3;
+export const ENRICHMENT_VERSION = 4;
 
 export interface EnrichTrackResult {
   status: EnrichmentStatus | 'offline';
@@ -110,12 +110,14 @@ export async function enrichTrack(
     existingLyrics?.syncedLyrics || existingLyrics?.plainLyrics,
   );
 
-  // Re-query lyrics if none exist yet, or if metadata just improved / forceRetry requested
-  if (existingHasText && !options.forceRetry) {
+  // Re-query lyrics if none exist yet, metadata just improved, forceRetry requested, or upgrading enrichment version
+  const needsUpgrade = current.enrichmentVersion !== ENRICHMENT_VERSION;
+  if (existingHasText && !options.forceRetry && !metadataChanged && !needsUpgrade) {
     hasLyrics = true;
   } else {
     const lyricsRes = await getLyricsForTrack(current, {
-      forceRefresh: options.forceRetry || metadataChanged || !existingHasText,
+      forceRefresh:
+        options.forceRetry || metadataChanged || !existingHasText || needsUpgrade,
       signal: options.signal,
     });
     if (lyricsRes.source === 'offline') {
