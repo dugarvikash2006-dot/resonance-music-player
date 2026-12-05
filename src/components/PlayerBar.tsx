@@ -1,15 +1,17 @@
-import { Pause, Play, Shuffle, SkipBack, SkipForward, Volume2 } from 'lucide-react';
+import { Pause, Play, Shuffle, SkipBack, SkipForward, Sparkles, Volume2 } from 'lucide-react';
 import type { PlayerSnapshot } from '../audio/audioEngine';
 import { formatDuration } from '../utils/format';
 import { CoverArt } from './CoverArt';
 import { Visualizer } from './Visualizer';
 
+export type ShuffleMode = 'off' | 'shuffle' | 'smart';
+
 interface PlayerBarProps {
   snapshot: PlayerSnapshot;
   analyser: AnalyserNode | null;
   accentRgb: string;
-  shuffleEnabled: boolean;
-  onToggleShuffle: () => void;
+  shuffleMode: ShuffleMode;
+  onCycleShuffle: () => void;
   onTogglePlay: () => void;
   onPrev: () => void;
   onNext: () => void;
@@ -21,8 +23,8 @@ export function PlayerBar({
   snapshot,
   analyser,
   accentRgb,
-  shuffleEnabled,
-  onToggleShuffle,
+  shuffleMode,
+  onCycleShuffle,
   onTogglePlay,
   onPrev,
   onNext,
@@ -89,21 +91,35 @@ export function PlayerBar({
           <div className="flex items-center gap-1.5">
             <button
               type="button"
-              onClick={onToggleShuffle}
-              aria-label="Toggle shuffle"
-              aria-pressed={shuffleEnabled}
+              onClick={onCycleShuffle}
+              title={
+                shuffleMode === 'smart'
+                  ? 'Smart Shuffle (85/15)'
+                  : shuffleMode === 'shuffle'
+                    ? 'Fisher-Yates Shuffle'
+                    : 'Shuffle Off'
+              }
+              aria-label={`Shuffle mode: ${shuffleMode}`}
+              aria-pressed={shuffleMode !== 'off'}
               style={
-                shuffleEnabled
+                shuffleMode !== 'off'
                   ? { color: `rgb(${accentRgb})`, borderColor: `rgb(${accentRgb} / 0.45)` }
                   : undefined
               }
-              className={`rounded-lg border p-2 transition-colors ${
-                shuffleEnabled
+              className={`inline-flex items-center gap-1 rounded-lg border p-2 transition-colors ${
+                shuffleMode !== 'off'
                   ? 'bg-zinc-900'
                   : 'border-transparent text-zinc-500 hover:bg-zinc-900 hover:text-zinc-200'
               }`}
             >
-              <Shuffle className="h-3.5 w-3.5" />
+              {shuffleMode === 'smart' ? (
+                <Sparkles className="h-3.5 w-3.5" />
+              ) : (
+                <Shuffle className="h-3.5 w-3.5" />
+              )}
+              {shuffleMode === 'smart' && (
+                <span className="text-[10px] font-medium leading-none">85/15</span>
+              )}
             </button>
 
             <button

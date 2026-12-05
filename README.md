@@ -2,7 +2,7 @@
 
 A minimalist, dark-mode-first personal music player web app where users import local audio files (`.m4a`, `.mp3`, `.mp4`), play them through a custom Web Audio API DSP engine, track listening telemetry for Year-End Wrapped, and train a lightweight client-side taste model that adapts over time.
 
-> **Status:** Phases 1–4 complete (Project scaffold, Dexie schema, JSON Backup & Restore, local audio importer, dual-deck Web Audio DSP engine with Preamp + 10-band ISO EQ, Media Session, Playlists CRUD, Fisher-Yates shuffle, `Cmd + K` Command Palette, dynamic album-art theming, thin-line visualizer, offline-cached LRCLIB synced lyrics, listening telemetry, GitHub-style Listening Heatmap, Skip Graveyard cleaner, and Year-End Wrapped). Phases 5–6 are planned.
+> **Status:** Phases 1–5 complete (Project scaffold, Dexie schema, JSON Backup & Restore, local audio importer, dual-deck Web Audio DSP engine with Preamp + 10-band ISO EQ, Media Session, Playlists CRUD, Fisher-Yates & Smart Shuffle 85/15, `Cmd + K` Command Palette, dynamic album-art theming, thin-line visualizer, offline-cached LRCLIB synced lyrics + auto-enrichment, telemetry, Heatmap, Skip Graveyard, Wrapped, and self-training Taste Engine with Curated Mixes & 1-Song Vibe Radio). Phase 6 is planned.
 
 ---
 
@@ -58,11 +58,11 @@ Implemented via `MusicPlayerDB` (`Dexie`):
 - **Skip Graveyard (`src/components/SkipGraveyard.tsx`):** Surfaces repeatedly skipped tracks ranked by IndexedDB blob footprint (`audioBlob + coverBlob`) with individual and bulk pruning.
 - **Year-End Wrapped (`src/components/WrappedCards.tsx`):** 5 swipeable/keyboard-navigable story cards (Overview & Persona, #1 Track, Top Artists, Time & Audio Mode Split, Peak Day & Habits).
 
-### 6. Self-Training Taste Engine *(Planned — Phase 5)*
+### 6. Self-Training Taste Engine (Phase 5)
 
-- Online Exponential Moving Average updates: `w_new = (1 - alpha) * w_old + alpha * R` (default `alpha = 0.15`).
-- Behavioral rewards `R`: early skip (`-1.0`), mid skip (`-0.4`), repeated fast-forwards (`-0.2`), rewind/scrub back (`+0.5`), full listen >80% (`+1.0`), manual replay (`+1.5`).
-- Powers Smart Shuffle (85% top-scored for current `timeBucket`, 15% exploration), Curated Mixes (*On Repeat*, *Forgotten Favorites*, *Late Night Mix*), and 1-song Vibe Radio.
+- **EMA Learning Loop (`src/engine/tasteEngine.ts`, `src/engine/tasteMath.ts`):** Online Exponential Moving Average updates (`w_new = (1 - alpha) * w_old + alpha * R`, `alpha = 0.15`) stored in `db.tasteWeights` keyed by `featureKey + audioMode + timeBucket`, with automatic history bootstrapping from prior listening logs.
+- **Behavioral Rewards `R`:** Early skip (`-1.0`), mid skip (`-0.4`), repeated fast-forwards (`-0.2`), rewind/scrub back (`+0.5`), full listen >80% (`+1.0`), manual replay (`+1.5`).
+- **Smart Shuffle (85 / 15) & Mixes (`src/components/MixesPanel.tsx`):** 3-state shuffle toggle (`Off` → `Fisher-Yates` → `Smart 85/15`), Curated Mixes (*On Repeat*, *Forgotten Favorites*, *Late Night Mix*), and offline **1-Song Vibe Radio** seeded from any track.
 
 ---
 
@@ -72,7 +72,7 @@ Implemented via `MusicPlayerDB` (`Dexie`):
 - [x] **Phase 2 — Importer & Audio Engine:** Local file/folder importer (`src/utils/importer.ts` using `parseBlob`), dual-deck Web Audio DSP engine (`src/audio/audioEngine.ts` with Preamp + 10-band ISO EQ, 11 curated presets, bypass toggle, `localStorage` persistence, equal-power crossfade, Slowed + Reverb, sleep timer), Media Session API, and minimalist player/library UI (`src/components/LibraryPanel.tsx`, `src/components/DspControls.tsx`, `src/components/PlayerBar.tsx`).
 - [x] **Phase 3 — Library UX & Visuals:** Playlists CRUD (`src/utils/playlists.ts`, `src/components/PlaylistsPanel.tsx`), Fisher-Yates shuffle (`src/utils/shuffle.ts`), `Cmd + K` Command Palette (`src/components/CommandPalette.tsx`), dynamic album-art theming (`src/utils/theme.ts`), thin-line `AnalyserNode` visualizer (`src/components/Visualizer.tsx`), and offline-cached LRCLIB synced lyrics (`src/utils/lrc.ts`, `src/utils/lyrics.ts`, `src/components/LyricsPanel.tsx`).
 - [x] **Phase 4 — Telemetry & Wrapped:** Listening telemetry logging (`src/utils/telemetry.ts`), GitHub-style Listening Heatmap (`src/components/ListeningHeatmap.tsx`), Skip Graveyard storage cleaner (`src/components/SkipGraveyard.tsx`), and Year-End Wrapped swipeable story cards (`src/components/WrappedCards.tsx`, `src/components/InsightsPanel.tsx`).
-- [ ] **Phase 5 — Adaptive Taste Engine:** `tasteEngine.ts` EMA learning loop, Smart Shuffle (85/15), Curated Mixes, Vibe Radio.
+- [x] **Phase 5 — Adaptive Taste Engine:** `src/engine/tasteEngine.ts` + `src/engine/tasteMath.ts` EMA learning loop, Smart Shuffle (85/15), Curated Mixes (*On Repeat*, *Forgotten Favorites*, *Late Night Mix*), and 1-song Vibe Radio (`src/components/MixesPanel.tsx`).
 - [ ] **Phase 6 — Discovery & PWA:** Last.fm similar song discovery (Vercel serverless proxy), `vite-plugin-pwa` offline Service Worker, Vercel deployment config.
 
 ---

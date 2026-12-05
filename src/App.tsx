@@ -8,14 +8,23 @@ import { DspControls } from './components/DspControls';
 import { InsightsPanel } from './components/InsightsPanel';
 import { LibraryPanel } from './components/LibraryPanel';
 import { LyricsPanel } from './components/LyricsPanel';
-import { PlayerBar } from './components/PlayerBar';
+import { MixesPanel } from './components/MixesPanel';
+import { PlayerBar, type ShuffleMode } from './components/PlayerBar';
 import { PlaylistsPanel } from './components/PlaylistsPanel';
 import {
   db,
   type ListeningLogRecord,
   type PlaylistRecord,
+  type TasteWeightRecord,
   type TrackRecord,
 } from './db/db';
+import { bootstrapTasteWeightsIfEmpty, updateTasteFromLog } from './engine/tasteEngine';
+import {
+  buildSmartShuffleQueue,
+  buildVibeRadioQueue,
+  type CuratedMix,
+} from './engine/tasteMath';
+import { getTimeBucket } from './utils/analytics';
 import { enrichTrack, trackNeedsEnrichment } from './utils/enrichment';
 import { removeTracksFromAllPlaylists } from './utils/playlists';
 import { fisherYatesShuffle } from './utils/shuffle';
@@ -26,7 +35,12 @@ import {
   extractAccentRgbFromBlob,
 } from './utils/theme';
 
-type AppTab = 'library' | 'playlists' | 'lyrics' | 'insights' | 'dsp' | 'backup';
+type AppTab = 'library' | 'playlists' | 'mixes' | 'lyrics' | 'insights' | 'dsp' | 'backup';
+
+type SpecialQueue =
+  | { kind: 'mix'; mixId: string; trackIds: string[] }
+  | { kind: 'radio'; seedId: string; trackIds: string[] }
+  | null;
 
 function createInitialSnapshot(): PlayerSnapshot {
   const savedEq = loadEqState();
@@ -51,13 +65,15 @@ export function App() {
   const [tracks, setTracks] = useState<TrackRecord[]>([]);
   const [playlists, setPlaylists] = useState<PlaylistRecord[]>([]);
   const [listeningLogs, setListeningLogs] = useState<ListeningLogRecord[]>([]);
+  const [tasteWeights, setTasteWeights] = useState<TasteWeightRecord[]>([]);
   const [cachedLyricsIds, setCachedLyricsIds] = useState<Set<string>>(new Set());
   const [isOnline, setIsOnline] = useState<boolean>(
     typeof navigator !== 'undefined' ? navigator.onLine : true,
   );
   const [isEnriching, setIsEnriching] = useState(false);
   const [activePlaylistId, setActivePlaylistId] = useState<string | null>(null);
-  const [shuffleEnabled, setShuffleEnabled] = useState(false);
+  const [specialQueue, setSpecialQueue] = useState<SpecialQueue>(null);
+  const [shuffleMode, setShuffleMode] = useState<ShuffleMode>('off');
   const [shuffledIds, setShuffledIds] = useState<string[]>([]);
   const [snapshot, setSnapshot] = useState<PlayerSnapshot>(createInitialSnapshot);
   const [activeTab, setActiveTab] = useState<AppTab>('library');
@@ -66,21 +82,35 @@ export function App() {
 
   const engineRef = useRef<AudioEngine | null>(null);
   const tracksRef = useRef<TrackRecord[]>([]);
+  const tasteWeightsRef = useRef<TasteWeightRecord[]>([]);
   const baseQueueRef = useRef<TrackRecord[]>([]);
   const orderedQueueRef = useRef<TrackRecord[]>([]);
   const pendingTracksRef = useRef<TrackRecord[]>([]);
   const enrichmentRunningRef = useRef(false);
+  const lastCompletedTrackIdRef = useRef<string | null>(null);
+  const manualReplayTrackIdRef = useRef<string | null>(null);
 
   const refreshData = useCallback(async () => {
-    const [allTracks, allPlaylists, allLogs, allLyrics] = await Promise.all([
+    const [allTracks, allPlaylists, allLogs, allWeights, allLyrics] = await Promise.all([
       db.tracks.orderBy('addedAt').toArray(),
       db.playlists.orderBy('createdAt').toArray(),
       db.listeningLogs.orderBy('timestamp').toArray(),
+      db.tasteWeights.toArray(),
       db.lyricsCache.toArray(),
     ]);
+
+    let resolvedWeights = allWeights;
+    if (allWeights.length === 0 && allLogs.length > 0 && allTracks.length > 0) {
+      const bootstrapped = await bootstrapTasteWeightsIfEmpty(allTracks, allLogs);
+      if (bootstrapped) {
+        resolvedWeights = bootstrapped;
+      }
+    }
+
     setTracks(allTracks);
     setPlaylists(allPlaylists);
     setListeningLogs(allLogs);
+    setTasteWeights(resolvedWeights);
     setCachedLyricsIds(
       new Set(
         allLyrics
@@ -177,17 +207,23 @@ export function App() {
   }, [isOnline, hasPendingEnrichment, runEnrichmentQueue]);
 
   const baseQueueTracks = useMemo(() => {
+    const map = new Map(tracks.map((t) => [t.id, t]));
+    if (specialQueue) {
+      const resolved = specialQueue.trackIds
+        .map((id) => map.get(id))
+        .filter((t): t is TrackRecord => t !== undefined);
+      if (resolved.length > 0) return resolved;
+    }
     if (!activePlaylistId) return tracks;
     const playlist = playlists.find((p) => p.id === activePlaylistId);
     if (!playlist) return tracks;
-    const map = new Map(tracks.map((t) => [t.id, t]));
     return playlist.trackIds
       .map((id) => map.get(id))
       .filter((t): t is TrackRecord => t !== undefined);
-  }, [tracks, playlists, activePlaylistId]);
+  }, [tracks, playlists, activePlaylistId, specialQueue]);
 
   const orderedQueue = useMemo(() => {
-    if (!shuffleEnabled) return baseQueueTracks;
+    if (shuffleMode === 'off') return baseQueueTracks;
     const map = new Map(baseQueueTracks.map((t) => [t.id, t]));
     const inOrder = shuffledIds
       .map((id) => map.get(id))
@@ -195,9 +231,10 @@ export function App() {
     const seen = new Set(inOrder.map((t) => t.id));
     const missing = baseQueueTracks.filter((t) => !seen.has(t.id));
     return [...inOrder, ...missing];
-  }, [baseQueueTracks, shuffleEnabled, shuffledIds]);
+  }, [baseQueueTracks, shuffleMode, shuffledIds]);
 
   tracksRef.current = tracks;
+  tasteWeightsRef.current = tasteWeights;
   baseQueueRef.current = baseQueueTracks;
   orderedQueueRef.current = orderedQueue;
 
@@ -221,8 +258,25 @@ export function App() {
         );
       },
       onSessionComplete: (logInput) => {
-        void recordListeningLog(logInput).then((saved) => {
+        const isManualReplay = manualReplayTrackIdRef.current === logInput.trackId;
+        if (isManualReplay) {
+          manualReplayTrackIdRef.current = null;
+        }
+        lastCompletedTrackIdRef.current = logInput.trackId;
+
+        void recordListeningLog(logInput).then(async (saved) => {
           setListeningLogs((prev) => [...prev, saved]);
+          const track = tracksRef.current.find((t) => t.id === saved.trackId);
+          if (track) {
+            const updatedWeights = await updateTasteFromLog(track, saved, {
+              isManualReplay,
+            });
+            setTasteWeights((prev) => {
+              const merged = new Map(prev.map((w) => [w.id, w]));
+              for (const w of updatedWeights) merged.set(w.id, w);
+              return Array.from(merged.values());
+            });
+          }
         });
       },
     });
@@ -282,30 +336,52 @@ export function App() {
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [paletteOpen]);
 
-  const handleToggleShuffle = useCallback(() => {
-    setShuffleEnabled((prev) => {
-      const next = !prev;
-      if (next) {
-        const currentId = engineRef.current?.getSnapshot().currentTrack?.id;
-        const shuffled = fisherYatesShuffle(
-          baseQueueRef.current,
-          currentId ? (t) => t.id === currentId : undefined,
-        );
-        setShuffledIds(shuffled.map((t) => t.id));
-      } else {
-        setShuffledIds([]);
+  const computeShuffledIds = useCallback(
+    (mode: ShuffleMode, list: readonly TrackRecord[], anchorId?: string): string[] => {
+      if (mode === 'off') return [];
+      if (mode === 'smart') {
+        const audioMode = engineRef.current?.getSnapshot().audioMode ?? 'normal';
+        return buildSmartShuffleQueue(
+          list,
+          tasteWeightsRef.current,
+          { audioMode, timeBucket: getTimeBucket() },
+          anchorId,
+        ).map((t) => t.id);
       }
+      return fisherYatesShuffle(
+        list,
+        anchorId ? (t) => t.id === anchorId : undefined,
+      ).map((t) => t.id);
+    },
+    [],
+  );
+
+  const handleCycleShuffle = useCallback(() => {
+    setShuffleMode((prev) => {
+      const next: ShuffleMode =
+        prev === 'off' ? 'shuffle' : prev === 'shuffle' ? 'smart' : 'off';
+      const currentId = engineRef.current?.getSnapshot().currentTrack?.id;
+      setShuffledIds(computeShuffledIds(next, baseQueueRef.current, currentId));
       return next;
     });
-  }, []);
+  }, [computeShuffledIds]);
+
+  async function playWithReplayTracking(track: TrackRecord) {
+    const activeId = engineRef.current?.getSnapshot().currentTrack?.id;
+    manualReplayTrackIdRef.current =
+      activeId === track.id || lastCompletedTrackIdRef.current === track.id
+        ? track.id
+        : null;
+    await engineRef.current?.playTrack(track);
+  }
 
   async function handleSelectLibraryTrack(track: TrackRecord) {
     setActivePlaylistId(null);
-    if (shuffleEnabled) {
-      const shuffled = fisherYatesShuffle(tracks, (t) => t.id === track.id);
-      setShuffledIds(shuffled.map((t) => t.id));
+    setSpecialQueue(null);
+    if (shuffleMode !== 'off') {
+      setShuffledIds(computeShuffledIds(shuffleMode, tracks, track.id));
     }
-    await engineRef.current?.playTrack(track);
+    await playWithReplayTracking(track);
   }
 
   async function handlePlayPlaylist(
@@ -320,17 +396,16 @@ export function App() {
 
     if (playlistTracks.length === 0) return;
 
+    setSpecialQueue(null);
     setActivePlaylistId(playlist.id);
-    setShuffleEnabled(shuffle);
+    const nextMode: ShuffleMode = shuffle ? 'shuffle' : 'off';
+    setShuffleMode(nextMode);
 
     let firstTrack: TrackRecord;
     if (shuffle) {
-      const shuffled = fisherYatesShuffle(
-        playlistTracks,
-        startTrackId ? (t) => t.id === startTrackId : undefined,
-      );
-      setShuffledIds(shuffled.map((t) => t.id));
-      firstTrack = shuffled[0];
+      const ids = computeShuffledIds('shuffle', playlistTracks, startTrackId);
+      setShuffledIds(ids);
+      firstTrack = playlistTracks.find((t) => t.id === ids[0]) ?? playlistTracks[0];
     } else {
       setShuffledIds([]);
       firstTrack =
@@ -338,7 +413,43 @@ export function App() {
         playlistTracks[0];
     }
 
-    await engineRef.current?.playTrack(firstTrack);
+    await playWithReplayTracking(firstTrack);
+  }
+
+  async function handlePlayMix(mix: CuratedMix, startTrackId?: string) {
+    if (mix.tracks.length === 0) return;
+    setActivePlaylistId(null);
+    setSpecialQueue({
+      kind: 'mix',
+      mixId: mix.id,
+      trackIds: mix.tracks.map((t) => t.id),
+    });
+    setShuffleMode('off');
+    setShuffledIds([]);
+    const first =
+      (startTrackId ? mix.tracks.find((t) => t.id === startTrackId) : undefined) ??
+      mix.tracks[0];
+    await playWithReplayTracking(first);
+  }
+
+  async function handleStartVibeRadio(seedTrack: TrackRecord) {
+    const audioMode = engineRef.current?.getSnapshot().audioMode ?? 'normal';
+    const radioTracks = buildVibeRadioQueue(
+      seedTrack,
+      tracks,
+      listeningLogs,
+      tasteWeights,
+      { audioMode, timeBucket: getTimeBucket() },
+    );
+    setActivePlaylistId(null);
+    setSpecialQueue({
+      kind: 'radio',
+      seedId: seedTrack.id,
+      trackIds: radioTracks.map((t) => t.id),
+    });
+    setShuffleMode('off');
+    setShuffledIds([]);
+    await playWithReplayTracking(radioTracks[0]);
   }
 
   async function handleDeleteTracks(trackIds: string[]) {
@@ -346,6 +457,9 @@ export function App() {
     const activeId = engineRef.current?.getSnapshot().currentTrack?.id;
     if (activeId && trackIds.includes(activeId)) {
       engineRef.current?.stop();
+    }
+    if (specialQueue?.kind === 'radio' && trackIds.includes(specialQueue.seedId)) {
+      setSpecialQueue(null);
     }
     await removeTracksFromAllPlaylists(trackIds);
     await db.tracks.bulkDelete(trackIds);
@@ -387,8 +501,22 @@ export function App() {
       },
       {
         id: 'action-shuffle',
-        label: shuffleEnabled ? 'Disable Fisher-Yates Shuffle' : 'Enable Fisher-Yates Shuffle',
-        run: handleToggleShuffle,
+        label:
+          shuffleMode === 'off'
+            ? 'Enable Fisher-Yates Shuffle'
+            : shuffleMode === 'shuffle'
+              ? 'Switch to Smart Shuffle (85/15)'
+              : 'Turn Shuffle Off',
+        run: handleCycleShuffle,
+      },
+      {
+        id: 'action-vibe-radio',
+        label: 'Start 1-Song Vibe Radio',
+        subtitle: snapshot.currentTrack?.title ?? tracks[0]?.title,
+        run: () => {
+          const seed = snapshot.currentTrack ?? tracks[0];
+          if (seed) void handleStartVibeRadio(seed);
+        },
       },
       {
         id: 'action-slowed',
@@ -410,6 +538,11 @@ export function App() {
         id: 'action-tab-playlists',
         label: 'Go to Playlists',
         run: () => setActiveTab('playlists'),
+      },
+      {
+        id: 'action-tab-mixes',
+        label: 'Go to Mixes & Vibe Radio',
+        run: () => setActiveTab('mixes'),
       },
       {
         id: 'action-tab-lyrics',
@@ -442,12 +575,21 @@ export function App() {
         run: () => engineRef.current?.setSleepTimer(null),
       },
     ],
-    [snapshot.isPlaying, snapshot.currentTrack?.title, snapshot.audioMode, shuffleEnabled],
+    [
+      snapshot.isPlaying,
+      snapshot.currentTrack,
+      snapshot.audioMode,
+      shuffleMode,
+      tracks,
+      listeningLogs,
+      tasteWeights,
+    ],
   );
 
   const tabs: Array<{ id: AppTab; label: string }> = [
     { id: 'library', label: 'Library' },
     { id: 'playlists', label: 'Playlists' },
+    { id: 'mixes', label: 'Mixes' },
     { id: 'lyrics', label: 'Lyrics' },
     { id: 'insights', label: 'Insights' },
     { id: 'dsp', label: 'DSP & EQ' },
@@ -529,6 +671,7 @@ export function App() {
                 void runEnrichmentQueue(undefined, pendingTracks.length === 0)
               }
               onSelectTrack={handleSelectLibraryTrack}
+              onStartVibeRadio={(track) => void handleStartVibeRadio(track)}
               onDeleteTrack={handleDeleteTrack}
               onLibraryChanged={refreshData}
             />
@@ -544,6 +687,21 @@ export function App() {
               onPlayPlaylist={(playlist, shuffle, startId) =>
                 void handlePlayPlaylist(playlist, shuffle, startId)
               }
+            />
+          )}
+
+          {activeTab === 'mixes' && (
+            <MixesPanel
+              tracks={tracks}
+              logs={listeningLogs}
+              weights={tasteWeights}
+              currentTrack={snapshot.currentTrack}
+              audioMode={snapshot.audioMode}
+              activeMixId={specialQueue?.kind === 'mix' ? specialQueue.mixId : null}
+              activeRadioSeedId={specialQueue?.kind === 'radio' ? specialQueue.seedId : null}
+              onPlayMix={(mix, startId) => void handlePlayMix(mix, startId)}
+              onStartVibeRadio={(seed) => void handleStartVibeRadio(seed)}
+              onClearSpecialQueue={() => setSpecialQueue(null)}
             />
           )}
 
@@ -602,8 +760,8 @@ export function App() {
         snapshot={snapshot}
         analyser={engineRef.current?.getAnalyserNode() ?? null}
         accentRgb={accentRgb}
-        shuffleEnabled={shuffleEnabled}
-        onToggleShuffle={handleToggleShuffle}
+        shuffleMode={shuffleMode}
+        onCycleShuffle={handleCycleShuffle}
         onTogglePlay={() => void engineRef.current?.togglePlayPause()}
         onPrev={handlePrev}
         onNext={handleNext}

@@ -1,5 +1,5 @@
 import { useRef, useState, type ChangeEvent } from 'react';
-import { CloudOff, FileAudio, FolderOpen, Play, RefreshCw, Trash2 } from 'lucide-react';
+import { CloudOff, FileAudio, FolderOpen, Play, Radio, RefreshCw, Trash2 } from 'lucide-react';
 import type { TrackRecord } from '../db/db';
 import { importAudioFiles, type ImportProgress } from '../utils/importer';
 import { formatDuration } from '../utils/format';
@@ -14,6 +14,7 @@ interface LibraryPanelProps {
   pendingCount: number;
   onRetryEnrichment: () => void;
   onSelectTrack: (track: TrackRecord) => void;
+  onStartVibeRadio: (track: TrackRecord) => void;
   onDeleteTrack: (trackId: string) => void;
   onLibraryChanged: () => Promise<void>;
 }
@@ -27,6 +28,7 @@ export function LibraryPanel({
   pendingCount,
   onRetryEnrichment,
   onSelectTrack,
+  onStartVibeRadio,
   onDeleteTrack,
   onLibraryChanged,
 }: LibraryPanelProps) {
@@ -203,6 +205,15 @@ export function LibraryPanel({
                   <span className="w-10 text-right font-mono text-xs tabular-nums text-zinc-500">
                     {formatDuration(track.duration)}
                   </span>
+                  <button
+                    type="button"
+                    title="Start 1-Song Vibe Radio"
+                    aria-label={`Start Vibe Radio from ${track.title}`}
+                    onClick={() => onStartVibeRadio(track)}
+                    className="rounded-md p-1.5 text-zinc-600 opacity-0 transition-opacity hover:bg-zinc-800 hover:text-zinc-200 group-hover:opacity-100 focus:opacity-100"
+                  >
+                    <Radio className="h-3.5 w-3.5" />
+                  </button>
                   <button
                     type="button"
                     aria-label={`Remove ${track.title}`}
