@@ -1,4 +1,4 @@
-import { db, type AudioMode, type TrackRecord } from '../db/db';
+import { db, type AudioMode, type TimeBucket, type TrackRecord } from '../db/db';
 import {
   clamp,
   clampCrossfadeSeconds,
@@ -13,6 +13,7 @@ import {
   type EqGains,
 } from './dspMath';
 import { loadEqState, saveEqState } from './eqStorage';
+import { getTimeBucket, type ListeningLogInput } from '../utils/telemetry';
 
 export interface PlayerSnapshot {
   currentTrack: TrackRecord | null;
@@ -36,6 +37,18 @@ export interface AudioEngineCallbacks {
   onRequestPrevTrack?: () => TrackRecord | null;
   onTrackEnded?: (track: TrackRecord) => void;
   onTrackDurationResolved?: (trackId: string, duration: number) => void;
+  onSessionComplete?: (log: ListeningLogInput) => void;
+}
+
+interface ActivePlaySession {
+  track: TrackRecord;
+  startedAt: number;
+  accumulatedSeconds: number;
+  activeSinceMs: number | null;
+  seekForwardCount: number;
+  seekBackCount: number;
+  audioMode: AudioMode;
+  timeBucket: TimeBucket;
 }
 
 interface Deck {
@@ -111,6 +124,7 @@ export class AudioEngine {
   private eqBypassed = false;
   private reverbWet = 0;
   private sleepEndAt: number | null = null;
+  private activeSession: ActivePlaySession | null = null;
 
   constructor(callbacks: AudioEngineCallbacks = {}) {
     this.callbacks = callbacks;
@@ -157,6 +171,7 @@ export class AudioEngine {
     this.ensureAudioGraph();
     await this.resumeContext();
 
+    this.finalizeSession('skipped');
     this.cancelCrossfade();
     const standbyIndex: 0 | 1 = this.activeDeckIndex === 0 ? 1 : 0;
     this.clearDeck(this.decks[standbyIndex]);
@@ -167,6 +182,7 @@ export class AudioEngine {
     this.setDeckGainImmediate(active, 1);
 
     await active.audio.play();
+    this.startSession(track);
     this.startMonitorLoop();
     this.syncMediaSessionMetadata(track);
     this.syncMediaSessionPlaybackState();
@@ -182,9 +198,11 @@ export class AudioEngine {
 
     if (active.audio.paused) {
       await active.audio.play();
+      this.resumeSessionTimer();
       this.startMonitorLoop();
     } else {
       active.audio.pause();
+      this.pauseSessionTimer();
     }
 
     this.syncMediaSessionPlaybackState();
@@ -197,6 +215,7 @@ export class AudioEngine {
     this.ensureAudioGraph();
     await this.resumeContext();
     await active.audio.play();
+    this.resumeSessionTimer();
     this.startMonitorLoop();
     this.syncMediaSessionPlaybackState();
     this.emitState();
@@ -210,11 +229,13 @@ export class AudioEngine {
     }
     const active = this.getActiveDeck();
     active.audio.pause();
+    this.pauseSessionTimer();
     this.syncMediaSessionPlaybackState();
     this.emitState();
   }
 
   public stop(): void {
+    this.finalizeSession('stopped');
     this.cancelCrossfade();
     this.preloadedTrackId = null;
     this.clearDeck(this.decks[0]);
@@ -227,12 +248,21 @@ export class AudioEngine {
   public seek(seconds: number): void {
     const active = this.getActiveDeck();
     if (!active.track) return;
+    const prevTime = Number.isFinite(active.audio.currentTime) ? active.audio.currentTime : 0;
     const maxDuration =
       Number.isFinite(active.audio.duration) && active.audio.duration > 0
         ? active.audio.duration
         : active.track.duration;
     const clamped = clamp(seconds, 0, Math.max(0, maxDuration));
     active.audio.currentTime = clamped;
+
+    if (this.activeSession) {
+      if (clamped > prevTime + 1.5) {
+        this.activeSession.seekForwardCount += 1;
+      } else if (clamped < prevTime - 1.5) {
+        this.activeSession.seekBackCount += 1;
+      }
+    }
 
     // Cancel stale preloaded standby track if user scrubbed back out of transition window
     if (!this.isCrossfading && this.preloadedTrackId !== null) {
@@ -252,6 +282,9 @@ export class AudioEngine {
 
   public setAudioMode(mode: AudioMode): void {
     this.audioMode = mode;
+    if (this.activeSession) {
+      this.activeSession.audioMode = mode;
+    }
     for (const deck of this.decks) {
       this.applyPlaybackModeToElement(deck.audio);
     }
@@ -330,6 +363,7 @@ export class AudioEngine {
   }
 
   public dispose(): void {
+    this.finalizeSession('stopped');
     this.cancelCrossfade();
     if (this.tickIntervalId !== null) {
       window.clearInterval(this.tickIntervalId);
@@ -344,6 +378,62 @@ export class AudioEngine {
       void this.ctx.close();
       this.ctx = null;
     }
+  }
+
+  private startSession(track: TrackRecord): void {
+    this.activeSession = {
+      track,
+      startedAt: Date.now(),
+      accumulatedSeconds: 0,
+      activeSinceMs: performance.now(),
+      seekForwardCount: 0,
+      seekBackCount: 0,
+      audioMode: this.audioMode,
+      timeBucket: getTimeBucket(),
+    };
+  }
+
+  private pauseSessionTimer(): void {
+    if (!this.activeSession || this.activeSession.activeSinceMs === null) return;
+    this.activeSession.accumulatedSeconds +=
+      (performance.now() - this.activeSession.activeSinceMs) / 1000;
+    this.activeSession.activeSinceMs = null;
+  }
+
+  private resumeSessionTimer(): void {
+    if (!this.activeSession || this.activeSession.activeSinceMs !== null) return;
+    this.activeSession.activeSinceMs = performance.now();
+  }
+
+  private finalizeSession(reason: 'ended' | 'skipped' | 'stopped'): void {
+    if (!this.activeSession) return;
+    this.pauseSessionTimer();
+
+    const session = this.activeSession;
+    this.activeSession = null;
+
+    const secondsPlayed = Math.max(0, session.accumulatedSeconds);
+    if (reason === 'stopped' && secondsPlayed < 1) return;
+
+    const duration =
+      session.track.duration > 0 ? session.track.duration : Math.max(secondsPlayed, 1);
+    const rate = session.audioMode === 'slowed_reverb' ? SLOWED_PLAYBACK_RATE : 1;
+    const completionRatio = clamp((secondsPlayed * rate) / duration, 0, 1);
+    const skippedEarly =
+      reason === 'skipped' && secondsPlayed < 15 && completionRatio < 0.5;
+
+    this.callbacks.onSessionComplete?.({
+      trackId: session.track.id,
+      artist: session.track.artist,
+      timestamp: session.startedAt,
+      secondsPlayed,
+      completionRatio,
+      skippedEarly,
+      seekForwardCount: session.seekForwardCount,
+      seekBackCount: session.seekBackCount,
+      audioMode: session.audioMode,
+      timeBucket: session.timeBucket,
+    });
   }
 
   private createDeck(deckIndex: 0 | 1): Deck {
@@ -368,6 +458,7 @@ export class AudioEngine {
     audio.addEventListener('ended', () => {
       if (deckIndex !== this.activeDeckIndex) return;
       const finishedTrack = this.decks[deckIndex].track;
+      this.finalizeSession('ended');
       if (finishedTrack) {
         this.callbacks.onTrackEnded?.(finishedTrack);
       }
@@ -637,6 +728,7 @@ export class AudioEngine {
 
     try {
       await standby.audio.play();
+      this.startSession(nextTrack);
     } catch {
       this.emitState();
       return;
@@ -670,8 +762,10 @@ export class AudioEngine {
     }
 
     // Make incoming deck the active deck immediately so UI/seek reflect the new track
+    this.finalizeSession('ended');
     this.activeDeckIndex = incomingIndex;
     this.preloadedTrackId = null;
+    this.startSession(nextTrack);
     this.syncMediaSessionMetadata(nextTrack);
     this.syncMediaSessionPlaybackState();
     this.emitState();

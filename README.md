@@ -2,7 +2,7 @@
 
 A minimalist, dark-mode-first personal music player web app where users import local audio files (`.m4a`, `.mp3`, `.mp4`), play them through a custom Web Audio API DSP engine, track listening telemetry for Year-End Wrapped, and train a lightweight client-side taste model that adapts over time.
 
-> **Status:** Phases 1–3 complete (Project scaffold, Dexie IndexedDB schema, JSON Backup & Restore, local audio importer, dual-deck Web Audio DSP engine, Media Session, Playlists CRUD, Fisher-Yates shuffle, `Cmd + K` Command Palette, dynamic album-art theming, thin-line visualizer, and offline-cached LRCLIB synced lyrics). Phases 4–6 are planned.
+> **Status:** Phases 1–4 complete (Project scaffold, Dexie schema, JSON Backup & Restore, local audio importer, dual-deck Web Audio DSP engine with Preamp + 10-band ISO EQ, Media Session, Playlists CRUD, Fisher-Yates shuffle, `Cmd + K` Command Palette, dynamic album-art theming, thin-line visualizer, offline-cached LRCLIB synced lyrics, listening telemetry, GitHub-style Listening Heatmap, Skip Graveyard cleaner, and Year-End Wrapped). Phases 5–6 are planned.
 
 ---
 
@@ -51,7 +51,14 @@ Implemented via `MusicPlayerDB` (`Dexie`):
 - **Thin-Line Visualizer (`src/components/Visualizer.tsx`):** High-DPI canvas driven by `AudioEngine.getAnalyserNode()` while playing.
 - **Offline-Cached LRCLIB Lyrics (`src/utils/lrc.ts`, `src/utils/lyrics.ts`, `src/components/LyricsPanel.tsx`):** Queries LRCLIB (`/api/get` with `/api/search` fallback), caches responses in `db.lyricsCache`, parses LRC timestamps, auto-scrolls the active line, and supports click-to-seek.
 
-### 5. Self-Training Taste Engine *(Planned — Phase 5)*
+### 5. Telemetry, Heatmap, Skip Graveyard & Wrapped (Phase 4)
+
+- **Listening Telemetry (`src/utils/telemetry.ts`, `src/audio/audioEngine.ts`):** Tracks active play seconds, completion ratio (playback-rate adjusted), early skips, seek forward/rewind counts, active `audioMode`, and local `timeBucket` (`morning`, `afternoon`, `evening`, `late_night`), saving sessions to `db.listeningLogs`.
+- **Listening Heatmap (`src/components/ListeningHeatmap.tsx`, `src/utils/analytics.ts`):** 53-week GitHub-style activity calendar with intensity levels, active days, current/longest streaks, and daily hover breakdown.
+- **Skip Graveyard (`src/components/SkipGraveyard.tsx`):** Surfaces repeatedly skipped tracks ranked by IndexedDB blob footprint (`audioBlob + coverBlob`) with individual and bulk pruning.
+- **Year-End Wrapped (`src/components/WrappedCards.tsx`):** 5 swipeable/keyboard-navigable story cards (Overview & Persona, #1 Track, Top Artists, Time & Audio Mode Split, Peak Day & Habits).
+
+### 6. Self-Training Taste Engine *(Planned — Phase 5)*
 
 - Online Exponential Moving Average updates: `w_new = (1 - alpha) * w_old + alpha * R` (default `alpha = 0.15`).
 - Behavioral rewards `R`: early skip (`-1.0`), mid skip (`-0.4`), repeated fast-forwards (`-0.2`), rewind/scrub back (`+0.5`), full listen >80% (`+1.0`), manual replay (`+1.5`).
@@ -64,7 +71,7 @@ Implemented via `MusicPlayerDB` (`Dexie`):
 - [x] **Phase 1 — Foundation & Backup:** Vite + React + strict TypeScript + Tailwind CSS v4, Dexie schema (`src/db/db.ts`), One-Click JSON Backup & Restore (`src/utils/backup.ts`, `src/components/BackupPanel.tsx`).
 - [x] **Phase 2 — Importer & Audio Engine:** Local file/folder importer (`src/utils/importer.ts` using `parseBlob`), dual-deck Web Audio DSP engine (`src/audio/audioEngine.ts` with Preamp + 10-band ISO EQ, 11 curated presets, bypass toggle, `localStorage` persistence, equal-power crossfade, Slowed + Reverb, sleep timer), Media Session API, and minimalist player/library UI (`src/components/LibraryPanel.tsx`, `src/components/DspControls.tsx`, `src/components/PlayerBar.tsx`).
 - [x] **Phase 3 — Library UX & Visuals:** Playlists CRUD (`src/utils/playlists.ts`, `src/components/PlaylistsPanel.tsx`), Fisher-Yates shuffle (`src/utils/shuffle.ts`), `Cmd + K` Command Palette (`src/components/CommandPalette.tsx`), dynamic album-art theming (`src/utils/theme.ts`), thin-line `AnalyserNode` visualizer (`src/components/Visualizer.tsx`), and offline-cached LRCLIB synced lyrics (`src/utils/lrc.ts`, `src/utils/lyrics.ts`, `src/components/LyricsPanel.tsx`).
-- [ ] **Phase 4 — Telemetry & Wrapped:** Listening telemetry logging, GitHub-style Listening Heatmap, Skip Graveyard storage cleaner, Year-End Wrapped swipeable story cards.
+- [x] **Phase 4 — Telemetry & Wrapped:** Listening telemetry logging (`src/utils/telemetry.ts`), GitHub-style Listening Heatmap (`src/components/ListeningHeatmap.tsx`), Skip Graveyard storage cleaner (`src/components/SkipGraveyard.tsx`), and Year-End Wrapped swipeable story cards (`src/components/WrappedCards.tsx`, `src/components/InsightsPanel.tsx`).
 - [ ] **Phase 5 — Adaptive Taste Engine:** `tasteEngine.ts` EMA learning loop, Smart Shuffle (85/15), Curated Mixes, Vibe Radio.
 - [ ] **Phase 6 — Discovery & PWA:** Last.fm similar song discovery (Vercel serverless proxy), `vite-plugin-pwa` offline Service Worker, Vercel deployment config.
 

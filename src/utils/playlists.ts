@@ -91,17 +91,21 @@ export async function moveTrackInPlaylist(
   });
 }
 
-export async function removeTrackFromAllPlaylists(trackId: string): Promise<void> {
+export async function removeTracksFromAllPlaylists(trackIds: readonly string[]): Promise<void> {
+  if (trackIds.length === 0) return;
+  const removeSet = new Set(trackIds);
   await db.transaction('rw', db.playlists, async () => {
-    const matching = await db.playlists.where('trackIds').equals(trackId).toArray();
+    const allPlaylists = await db.playlists.toArray();
     const now = Date.now();
     await Promise.all(
-      matching.map((playlist) =>
-        db.playlists.update(playlist.id, {
-          trackIds: playlist.trackIds.filter((id) => id !== trackId),
-          updatedAt: now,
-        }),
-      ),
+      allPlaylists
+        .filter((p) => p.trackIds.some((id) => removeSet.has(id)))
+        .map((playlist) =>
+          db.playlists.update(playlist.id, {
+            trackIds: playlist.trackIds.filter((id) => !removeSet.has(id)),
+            updatedAt: now,
+          }),
+        ),
     );
   });
 }

@@ -5,20 +5,27 @@ import { loadEqState } from './audio/eqStorage';
 import { BackupPanel } from './components/BackupPanel';
 import { CommandPalette, type PaletteCommand } from './components/CommandPalette';
 import { DspControls } from './components/DspControls';
+import { InsightsPanel } from './components/InsightsPanel';
 import { LibraryPanel } from './components/LibraryPanel';
 import { LyricsPanel } from './components/LyricsPanel';
 import { PlayerBar } from './components/PlayerBar';
 import { PlaylistsPanel } from './components/PlaylistsPanel';
-import { db, type PlaylistRecord, type TrackRecord } from './db/db';
-import { removeTrackFromAllPlaylists } from './utils/playlists';
+import {
+  db,
+  type ListeningLogRecord,
+  type PlaylistRecord,
+  type TrackRecord,
+} from './db/db';
+import { removeTracksFromAllPlaylists } from './utils/playlists';
 import { fisherYatesShuffle } from './utils/shuffle';
+import { recordListeningLog } from './utils/telemetry';
 import {
   applyAccentRgb,
   DEFAULT_ACCENT_RGB,
   extractAccentRgbFromBlob,
 } from './utils/theme';
 
-type AppTab = 'library' | 'playlists' | 'lyrics' | 'dsp' | 'backup';
+type AppTab = 'library' | 'playlists' | 'lyrics' | 'insights' | 'dsp' | 'backup';
 
 function createInitialSnapshot(): PlayerSnapshot {
   const savedEq = loadEqState();
@@ -42,6 +49,7 @@ function createInitialSnapshot(): PlayerSnapshot {
 export function App() {
   const [tracks, setTracks] = useState<TrackRecord[]>([]);
   const [playlists, setPlaylists] = useState<PlaylistRecord[]>([]);
+  const [listeningLogs, setListeningLogs] = useState<ListeningLogRecord[]>([]);
   const [activePlaylistId, setActivePlaylistId] = useState<string | null>(null);
   const [shuffleEnabled, setShuffleEnabled] = useState(false);
   const [shuffledIds, setShuffledIds] = useState<string[]>([]);
@@ -55,12 +63,14 @@ export function App() {
   const orderedQueueRef = useRef<TrackRecord[]>([]);
 
   const refreshData = useCallback(async () => {
-    const [allTracks, allPlaylists] = await Promise.all([
+    const [allTracks, allPlaylists, allLogs] = await Promise.all([
       db.tracks.orderBy('addedAt').toArray(),
       db.playlists.orderBy('createdAt').toArray(),
+      db.listeningLogs.orderBy('timestamp').toArray(),
     ]);
     setTracks(allTracks);
     setPlaylists(allPlaylists);
+    setListeningLogs(allLogs);
   }, []);
 
   useEffect(() => {
@@ -109,6 +119,11 @@ export function App() {
         setTracks((prev) =>
           prev.map((t) => (t.id === trackId ? { ...t, duration } : t)),
         );
+      },
+      onSessionComplete: (logInput) => {
+        void recordListeningLog(logInput).then((saved) => {
+          setListeningLogs((prev) => [...prev, saved]);
+        });
       },
     });
     engineRef.current = engine;
@@ -226,13 +241,20 @@ export function App() {
     await engineRef.current?.playTrack(firstTrack);
   }
 
-  async function handleDeleteTrack(trackId: string) {
-    if (snapshot.currentTrack?.id === trackId) {
+  async function handleDeleteTracks(trackIds: string[]) {
+    if (trackIds.length === 0) return;
+    const activeId = engineRef.current?.getSnapshot().currentTrack?.id;
+    if (activeId && trackIds.includes(activeId)) {
       engineRef.current?.stop();
     }
-    await removeTrackFromAllPlaylists(trackId);
-    await db.tracks.delete(trackId);
+    await removeTracksFromAllPlaylists(trackIds);
+    await db.tracks.bulkDelete(trackIds);
+    await db.lyricsCache.bulkDelete(trackIds);
     await refreshData();
+  }
+
+  async function handleDeleteTrack(trackId: string) {
+    await handleDeleteTracks([trackId]);
   }
 
   function handleNext() {
@@ -295,6 +317,11 @@ export function App() {
         run: () => setActiveTab('lyrics'),
       },
       {
+        id: 'action-tab-insights',
+        label: 'Go to Insights & Wrapped',
+        run: () => setActiveTab('insights'),
+      },
+      {
         id: 'action-tab-dsp',
         label: 'Go to DSP & EQ',
         run: () => setActiveTab('dsp'),
@@ -322,6 +349,7 @@ export function App() {
     { id: 'library', label: 'Library' },
     { id: 'playlists', label: 'Playlists' },
     { id: 'lyrics', label: 'Lyrics' },
+    { id: 'insights', label: 'Insights' },
     { id: 'dsp', label: 'DSP & EQ' },
     { id: 'backup', label: 'Backup' },
   ];
@@ -418,6 +446,15 @@ export function App() {
               track={snapshot.currentTrack}
               currentTime={snapshot.currentTime}
               onSeek={(seconds) => engineRef.current?.seek(seconds)}
+            />
+          )}
+
+          {activeTab === 'insights' && (
+            <InsightsPanel
+              tracks={tracks}
+              logs={listeningLogs}
+              accentRgb={accentRgb}
+              onDeleteTracks={handleDeleteTracks}
             />
           )}
 
