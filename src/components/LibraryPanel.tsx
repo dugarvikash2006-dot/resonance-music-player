@@ -73,7 +73,7 @@ export function LibraryPanel({
         </div>
 
         <div className="flex flex-wrap items-center gap-2.5">
-          {pendingCount > 0 && (
+          {tracks.length > 0 && (pendingCount > 0 || isEnriching || isOnline) && (
             <button
               type="button"
               onClick={onRetryEnrichment}
@@ -88,12 +88,17 @@ export function LibraryPanel({
               ) : isEnriching ? (
                 <>
                   <RefreshCw className="h-3 w-3 animate-spin" />
-                  Syncing metadata &amp; lyrics ({pendingCount})
+                  Syncing metadata &amp; lyrics{pendingCount > 0 ? ` (${pendingCount})` : ''}
+                </>
+              ) : pendingCount > 0 ? (
+                <>
+                  <RefreshCw className="h-3 w-3" />
+                  Sync pending ({pendingCount})
                 </>
               ) : (
                 <>
                   <RefreshCw className="h-3 w-3" />
-                  Sync pending ({pendingCount})
+                  Resync Tags
                 </>
               )}
             </button>

@@ -17,6 +17,7 @@ export interface TrackRecord {
   bpm?: number;
   energy?: number;
   enrichmentStatus?: EnrichmentStatus;
+  enrichmentVersion?: number;
   addedAt: number;
 }
 

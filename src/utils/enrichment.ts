@@ -2,6 +2,8 @@ import { db, type EnrichmentStatus, type TrackRecord } from '../db/db';
 import { getLyricsForTrack } from './lyrics';
 import { looksLikeMessyTitle, lookupTrackMetadata } from './metadataLookup';
 
+export const ENRICHMENT_VERSION = 2;
+
 export interface EnrichTrackResult {
   status: EnrichmentStatus | 'offline';
   updatedTrack: TrackRecord;
@@ -13,7 +15,11 @@ export function trackNeedsEnrichment(
   track: TrackRecord,
   cachedLyricsIds: ReadonlySet<string>,
 ): boolean {
-  if (track.enrichmentStatus === 'complete' || track.enrichmentStatus === 'unmatched') {
+  const isCurrentVersion = track.enrichmentVersion === ENRICHMENT_VERSION;
+  if (
+    isCurrentVersion &&
+    (track.enrichmentStatus === 'complete' || track.enrichmentStatus === 'unmatched')
+  ) {
     return false;
   }
   return (
@@ -134,8 +140,15 @@ export async function enrichTrack(
   const finalStatus: EnrichmentStatus =
     current.artist !== 'Unknown Artist' || hasLyrics ? 'complete' : 'unmatched';
 
-  await db.tracks.update(current.id, { enrichmentStatus: finalStatus });
-  current = { ...current, enrichmentStatus: finalStatus };
+  await db.tracks.update(current.id, {
+    enrichmentStatus: finalStatus,
+    enrichmentVersion: ENRICHMENT_VERSION,
+  });
+  current = {
+    ...current,
+    enrichmentStatus: finalStatus,
+    enrichmentVersion: ENRICHMENT_VERSION,
+  };
 
   return {
     status: finalStatus,

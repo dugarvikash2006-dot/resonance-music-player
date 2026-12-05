@@ -65,6 +65,7 @@ export function App() {
   const [accentRgb, setAccentRgb] = useState<string>(DEFAULT_ACCENT_RGB);
 
   const engineRef = useRef<AudioEngine | null>(null);
+  const tracksRef = useRef<TrackRecord[]>([]);
   const baseQueueRef = useRef<TrackRecord[]>([]);
   const orderedQueueRef = useRef<TrackRecord[]>([]);
   const pendingTracksRef = useRef<TrackRecord[]>([]);
@@ -111,7 +112,7 @@ export function App() {
   pendingTracksRef.current = pendingTracks;
   const hasPendingEnrichment = pendingTracks.length > 0;
 
-  const runEnrichmentQueue = useCallback(async (signal?: AbortSignal) => {
+  const runEnrichmentQueue = useCallback(async (signal?: AbortSignal, forceAll = false) => {
     if (enrichmentRunningRef.current) return;
     if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
 
@@ -123,11 +124,12 @@ export function App() {
       while (!signal?.aborted) {
         if (typeof navigator !== 'undefined' && navigator.onLine === false) break;
 
-        const nextTrack = pendingTracksRef.current.find((t) => !attemptedIds.has(t.id));
+        const pool = forceAll ? tracksRef.current : pendingTracksRef.current;
+        const nextTrack = pool.find((t) => !attemptedIds.has(t.id));
         if (!nextTrack) break;
         attemptedIds.add(nextTrack.id);
 
-        const res = await enrichTrack(nextTrack, { signal });
+        const res = await enrichTrack(nextTrack, { forceRetry: forceAll, signal });
         if (res.status === 'offline') break;
 
         if (res.metadataChanged) {
@@ -195,6 +197,7 @@ export function App() {
     return [...inOrder, ...missing];
   }, [baseQueueTracks, shuffleEnabled, shuffledIds]);
 
+  tracksRef.current = tracks;
   baseQueueRef.current = baseQueueTracks;
   orderedQueueRef.current = orderedQueue;
 
@@ -522,7 +525,9 @@ export function App() {
               isOnline={isOnline}
               isEnriching={isEnriching}
               pendingCount={pendingTracks.length}
-              onRetryEnrichment={() => void runEnrichmentQueue()}
+              onRetryEnrichment={() =>
+                void runEnrichmentQueue(undefined, pendingTracks.length === 0)
+              }
               onSelectTrack={handleSelectLibraryTrack}
               onDeleteTrack={handleDeleteTrack}
               onLibraryChanged={refreshData}
