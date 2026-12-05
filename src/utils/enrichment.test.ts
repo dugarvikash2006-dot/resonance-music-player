@@ -1,6 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { cleanTrackFilename, pickBestItunesMatch } from './metadataLookup.ts';
+import {
+  cleanTrackFilename,
+  looksLikeMessyTitle,
+  pickBestItunesMatch,
+} from './metadataLookup.ts';
 
 test('cleanTrackFilename extracts artist and strips download noise', () => {
   assert.deepEqual(
@@ -12,6 +16,23 @@ test('cleanTrackFilename extracts artist and strips download noise', () => {
     cleanTrackFilename('Midnight City (Slowed + Reverb) yt1s.com.m4a'),
     { title: 'Midnight City' },
   );
+
+  assert.deepEqual(
+    cleanTrackFilename('Dilfek - Rito Riba - Play DMF (128k).mp3'),
+    { artist: 'Dilfek', title: 'Rito Riba - Play DMF' },
+  );
+});
+
+test('looksLikeMessyTitle detects YouTube rips even when artist is non-empty', () => {
+  assert.equal(
+    looksLikeMessyTitle(
+      'Dilfek - Rito Riba Siddhant Kaushal Arjun & Zahabiya Anshul Garg - Play DMF (128k)',
+      'DILRUBA DILNASHEEN',
+      'Unknown Album',
+    ),
+    true,
+  );
+  assert.equal(looksLikeMessyTitle('Dilruba Dilnasheen', 'Rito Riba', 'Dilfek - EP'), false);
 });
 
 test('pickBestItunesMatch selects closest duration and token match', () => {
@@ -35,6 +56,35 @@ test('pickBestItunesMatch selects closest duration and token match', () => {
     title: 'Blinding Lights',
     artist: 'The Weeknd',
     album: 'After Hours',
+  });
+});
+
+test('pickBestItunesMatch resolves swapped/packed YouTube rip tags', () => {
+  const rawTitle =
+    'Dilfek - Rito Riba Siddhant Kaushal Arjun & Zahabiya Anshul Garg - Play DMF (128k)';
+  const rawArtist = 'DILRUBA DILNASHEEN';
+  const combined = `${rawArtist} ${cleanTrackFilename(rawTitle).title} ${cleanTrackFilename(rawTitle).artist ?? ''}`;
+
+  const candidates = [
+    {
+      trackName: 'Makhmali',
+      artistName: 'Rito Riba & Saaheal',
+      collectionName: 'Dilfek - EP',
+      trackTimeMillis: 179_627,
+    },
+    {
+      trackName: 'Dilruba Dilnasheen',
+      artistName: 'Rito Riba & Siddhant Kaushal',
+      collectionName: 'Dilfek - EP',
+      trackTimeMillis: 171_000,
+    },
+  ];
+
+  const match = pickBestItunesMatch(candidates, rawTitle, rawArtist, 177, combined);
+  assert.deepEqual(match, {
+    title: 'Dilruba Dilnasheen',
+    artist: 'Rito Riba & Siddhant Kaushal',
+    album: 'Dilfek - EP',
   });
 });
 

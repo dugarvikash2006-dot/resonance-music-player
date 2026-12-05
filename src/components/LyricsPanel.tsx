@@ -8,9 +8,15 @@ interface LyricsPanelProps {
   track: TrackRecord | null;
   currentTime: number;
   onSeek: (seconds: number) => void;
+  onRefreshMetadataAndLyrics?: (track: TrackRecord) => Promise<TrackRecord | void>;
 }
 
-export function LyricsPanel({ track, currentTime, onSeek }: LyricsPanelProps) {
+export function LyricsPanel({
+  track,
+  currentTime,
+  onSeek,
+  onRefreshMetadataAndLyrics,
+}: LyricsPanelProps) {
   const [record, setRecord] = useState<LyricsCacheRecord | null>(null);
   const [source, setSource] = useState<'cache' | 'network' | 'offline' | null>(null);
   const [loading, setLoading] = useState(false);
@@ -100,7 +106,20 @@ export function LyricsPanel({ track, currentTime, onSeek }: LyricsPanelProps) {
         <button
           type="button"
           disabled={loading}
-          onClick={() => loadLyrics(track, true)}
+          onClick={() => {
+            if (onRefreshMetadataAndLyrics) {
+              setLoading(true);
+              void onRefreshMetadataAndLyrics(track)
+                .then((updated) => {
+                  loadLyrics(updated ?? track, false);
+                })
+                .catch(() => {
+                  setLoading(false);
+                });
+            } else {
+              loadLyrics(track, true);
+            }
+          }}
           className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-800 bg-zinc-900 px-3 py-1.5 text-xs text-zinc-300 transition-colors hover:border-zinc-700 hover:text-zinc-100 disabled:opacity-50"
         >
           <RefreshCw className={`h-3 w-3 ${loading ? 'animate-spin' : ''}`} />

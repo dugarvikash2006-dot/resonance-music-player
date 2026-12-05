@@ -1,6 +1,6 @@
 import { db, type EnrichmentStatus, type TrackRecord } from '../db/db';
 import { getLyricsForTrack } from './lyrics';
-import { lookupTrackMetadata } from './metadataLookup';
+import { looksLikeMessyTitle, lookupTrackMetadata } from './metadataLookup';
 
 export interface EnrichTrackResult {
   status: EnrichmentStatus | 'offline';
@@ -18,7 +18,7 @@ export function trackNeedsEnrichment(
   }
   return (
     track.enrichmentStatus === 'pending' ||
-    track.artist === 'Unknown Artist' ||
+    looksLikeMessyTitle(track.title, track.artist, track.album) ||
     !cachedLyricsIds.has(track.id)
   );
 }
@@ -42,7 +42,10 @@ export async function enrichTrack(
   let current = track;
   let metadataChanged = false;
 
-  if (current.artist === 'Unknown Artist' || options.forceRetry) {
+  if (
+    looksLikeMessyTitle(current.title, current.artist, current.album) ||
+    options.forceRetry
+  ) {
     try {
       const match = await lookupTrackMetadata(
         current.title,
@@ -53,28 +56,36 @@ export async function enrichTrack(
       if (match) {
         const nextAlbum =
           match.album !== 'Unknown Album' ? match.album : current.album;
-        await db.transaction('rw', db.tracks, db.listeningLogs, async () => {
-          await db.tracks.update(current.id, {
+        const changed =
+          match.title !== current.title ||
+          match.artist !== current.artist ||
+          nextAlbum !== current.album;
+
+        if (changed) {
+          const previousArtist = current.artist;
+          await db.transaction('rw', db.tracks, db.listeningLogs, async () => {
+            await db.tracks.update(current.id, {
+              title: match.title,
+              artist: match.artist,
+              album: nextAlbum,
+            });
+            await db.listeningLogs
+              .where('trackId')
+              .equals(current.id)
+              .modify((log) => {
+                if (log.artist === previousArtist || log.artist === 'Unknown Artist') {
+                  log.artist = match.artist;
+                }
+              });
+          });
+          current = {
+            ...current,
             title: match.title,
             artist: match.artist,
             album: nextAlbum,
-          });
-          await db.listeningLogs
-            .where('trackId')
-            .equals(current.id)
-            .modify((log) => {
-              if (log.artist === 'Unknown Artist') {
-                log.artist = match.artist;
-              }
-            });
-        });
-        current = {
-          ...current,
-          title: match.title,
-          artist: match.artist,
-          album: nextAlbum,
-        };
-        metadataChanged = true;
+          };
+          metadataChanged = true;
+        }
       }
     } catch (err) {
       if (err instanceof DOMException && err.name === 'AbortError') {
@@ -93,11 +104,16 @@ export async function enrichTrack(
   let lyricsUpdated = false;
   let hasLyrics = false;
   const existingLyrics = await db.lyricsCache.get(current.id);
-  if (existingLyrics && (existingLyrics.syncedLyrics || existingLyrics.plainLyrics)) {
+  const existingHasText = Boolean(
+    existingLyrics?.syncedLyrics || existingLyrics?.plainLyrics,
+  );
+
+  // Re-query lyrics if none exist yet, or if metadata just improved / forceRetry requested
+  if (existingHasText && !options.forceRetry) {
     hasLyrics = true;
   } else {
     const lyricsRes = await getLyricsForTrack(current, {
-      forceRefresh: options.forceRetry,
+      forceRefresh: options.forceRetry || metadataChanged || !existingHasText,
       signal: options.signal,
     });
     if (lyricsRes.source === 'offline') {

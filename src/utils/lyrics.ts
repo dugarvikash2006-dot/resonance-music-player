@@ -1,6 +1,10 @@
 import { db, type LyricsCacheRecord, type TrackRecord } from '../db/db';
+import { cleanTrackFilename } from './metadataLookup';
 
 interface LrclibResponse {
+  trackName?: string | null;
+  artistName?: string | null;
+  duration?: number | null;
   plainLyrics?: string | null;
   syncedLyrics?: string | null;
 }
@@ -30,6 +34,39 @@ function toCacheRecord(trackId: string, payload: LrclibResponse | null): LyricsC
     syncedLyrics: payload?.syncedLyrics?.trim() || undefined,
     fetchedAt: Date.now(),
   };
+}
+
+function primaryArtist(artist: string): string {
+  if (!artist || artist === 'Unknown Artist') return '';
+  return artist.split(/\s*(?:&|,|feat\.?|ft\.?|x)\s*/i)[0].trim();
+}
+
+function pickBestLrclibItem(
+  items: readonly LrclibResponse[],
+  durationSec: number,
+): LrclibResponse | null {
+  const withText = items.filter((item) => item.syncedLyrics || item.plainLyrics);
+  if (withText.length === 0) return null;
+
+  // Prefer synced lyrics and close duration match when duration is known
+  const scored = withText.map((item) => {
+    const hasSynced = Boolean(item.syncedLyrics);
+    const durDiff =
+      durationSec > 0 && typeof item.duration === 'number'
+        ? Math.abs(item.duration - durationSec)
+        : 0;
+    const withinDuration = durationSec <= 0 || durDiff <= 25;
+    return { item, hasSynced, durDiff, withinDuration };
+  });
+
+  const valid = scored.filter((s) => s.withinDuration);
+  const pool = valid.length > 0 ? valid : scored;
+  pool.sort((a, b) => {
+    if (a.hasSynced !== b.hasSynced) return a.hasSynced ? -1 : 1;
+    return a.durDiff - b.durDiff;
+  });
+
+  return pool[0]?.item ?? null;
 }
 
 export async function getLyricsForTrack(
@@ -62,23 +99,40 @@ export async function getLyricsForTrack(
     }
 
     if (res.status === 404) {
-      // Fallback to search endpoint when exact duration/album didn't match
-      const searchParams = new URLSearchParams({ track_name: track.title });
-      if (track.artist && track.artist !== 'Unknown Artist') {
-        searchParams.set('artist_name', track.artist);
-      }
+      const cleaned = cleanTrackFilename(track.title);
+      const leadArtist = primaryArtist(track.artist);
 
+      // Fallback 1: structured search with cleaned title & primary artist
+      const searchParams = new URLSearchParams({ track_name: cleaned.title || track.title });
+      if (leadArtist) {
+        searchParams.set('artist_name', leadArtist);
+      }
       const searchRes = await fetch(`${LRCLIB_BASE}/search?${searchParams.toString()}`, {
         signal: options.signal,
       });
 
+      let best: LrclibResponse | null = null;
       if (searchRes.ok) {
         const items = (await searchRes.json()) as LrclibResponse[];
-        const best = items.find((item) => item.syncedLyrics || item.plainLyrics) ?? null;
-        const record = toCacheRecord(track.id, best);
-        await db.lyricsCache.put(record);
-        return { record, source: 'network' };
+        best = pickBestLrclibItem(items, track.duration);
       }
+
+      // Fallback 2: free-text q= search (catches featuring artists / EP-named searches)
+      if (!best) {
+        const qText = [cleaned.title || track.title, leadArtist].filter(Boolean).join(' ');
+        const qParams = new URLSearchParams({ q: qText });
+        const qRes = await fetch(`${LRCLIB_BASE}/search?${qParams.toString()}`, {
+          signal: options.signal,
+        });
+        if (qRes.ok) {
+          const items = (await qRes.json()) as LrclibResponse[];
+          best = pickBestLrclibItem(items, track.duration);
+        }
+      }
+
+      const record = toCacheRecord(track.id, best);
+      await db.lyricsCache.put(record);
+      return { record, source: 'network' };
     }
 
     return { record: null, source: 'network' };

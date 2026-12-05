@@ -71,16 +71,22 @@ export function App() {
   const enrichmentRunningRef = useRef(false);
 
   const refreshData = useCallback(async () => {
-    const [allTracks, allPlaylists, allLogs, lyricsKeys] = await Promise.all([
+    const [allTracks, allPlaylists, allLogs, allLyrics] = await Promise.all([
       db.tracks.orderBy('addedAt').toArray(),
       db.playlists.orderBy('createdAt').toArray(),
       db.listeningLogs.orderBy('timestamp').toArray(),
-      db.lyricsCache.toCollection().primaryKeys(),
+      db.lyricsCache.toArray(),
     ]);
     setTracks(allTracks);
     setPlaylists(allPlaylists);
     setListeningLogs(allLogs);
-    setCachedLyricsIds(new Set(lyricsKeys));
+    setCachedLyricsIds(
+      new Set(
+        allLyrics
+          .filter((l) => Boolean(l.syncedLyrics || l.plainLyrics))
+          .map((l) => l.trackId),
+      ),
+    );
   }, []);
 
   useEffect(() => {
@@ -541,6 +547,14 @@ export function App() {
               track={snapshot.currentTrack}
               currentTime={snapshot.currentTime}
               onSeek={(seconds) => engineRef.current?.seek(seconds)}
+              onRefreshMetadataAndLyrics={async (target) => {
+                const res = await enrichTrack(target, { forceRetry: true });
+                if (res.metadataChanged) {
+                  engineRef.current?.updateCurrentTrackMetadata(res.updatedTrack);
+                }
+                await refreshData();
+                return res.updatedTrack;
+              }}
             />
           )}
 
