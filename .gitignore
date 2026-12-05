@@ -1,0 +1,14 @@
+# Logs
+logs
+*.log
+npm-debug.log*
+
+# Dependencies & Build Artifacts
+node_modules/
+dist/
+*.tsbuildinfo
+
+# Environment & Local Files
+.env
+.env.*
+.DS_Store
