@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Command, Disc3, Search } from 'lucide-react';
 import { AudioEngine, type PlayerSnapshot } from './audio/audioEngine';
-import { DEFAULT_EQ_GAINS } from './audio/dspMath';
+import { loadEqState } from './audio/eqStorage';
 import { BackupPanel } from './components/BackupPanel';
 import { CommandPalette, type PaletteCommand } from './components/CommandPalette';
 import { DspControls } from './components/DspControls';
@@ -20,18 +20,24 @@ import {
 
 type AppTab = 'library' | 'playlists' | 'lyrics' | 'dsp' | 'backup';
 
-const INITIAL_SNAPSHOT: PlayerSnapshot = {
-  currentTrack: null,
-  isPlaying: false,
-  currentTime: 0,
-  duration: 0,
-  volume: 0.85,
-  audioMode: 'normal',
-  crossfadeSeconds: 3,
-  eqGains: [...DEFAULT_EQ_GAINS],
-  reverbWet: 0,
-  sleepRemainingSeconds: null,
-};
+function createInitialSnapshot(): PlayerSnapshot {
+  const savedEq = loadEqState();
+  return {
+    currentTrack: null,
+    isPlaying: false,
+    currentTime: 0,
+    duration: 0,
+    volume: 0.85,
+    audioMode: 'normal',
+    crossfadeSeconds: 3,
+    eqPreset: savedEq.presetId,
+    eqPreampDb: savedEq.preampDb,
+    eqGains: savedEq.gains,
+    eqBypassed: savedEq.bypassed,
+    reverbWet: 0,
+    sleepRemainingSeconds: null,
+  };
+}
 
 export function App() {
   const [tracks, setTracks] = useState<TrackRecord[]>([]);
@@ -39,7 +45,7 @@ export function App() {
   const [activePlaylistId, setActivePlaylistId] = useState<string | null>(null);
   const [shuffleEnabled, setShuffleEnabled] = useState(false);
   const [shuffledIds, setShuffledIds] = useState<string[]>([]);
-  const [snapshot, setSnapshot] = useState<PlayerSnapshot>(INITIAL_SNAPSHOT);
+  const [snapshot, setSnapshot] = useState<PlayerSnapshot>(createInitialSnapshot);
   const [activeTab, setActiveTab] = useState<AppTab>('library');
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [accentRgb, setAccentRgb] = useState<string>(DEFAULT_ACCENT_RGB);
@@ -419,12 +425,18 @@ export function App() {
             <DspControls
               audioMode={snapshot.audioMode}
               crossfadeSeconds={snapshot.crossfadeSeconds}
+              eqPreset={snapshot.eqPreset}
+              eqPreampDb={snapshot.eqPreampDb}
               eqGains={snapshot.eqGains}
+              eqBypassed={snapshot.eqBypassed}
               reverbWet={snapshot.reverbWet}
               sleepRemainingSeconds={snapshot.sleepRemainingSeconds}
               onSetAudioMode={(mode) => engineRef.current?.setAudioMode(mode)}
               onSetCrossfade={(sec) => engineRef.current?.setCrossfadeSeconds(sec)}
+              onSelectEqPreset={(id) => engineRef.current?.selectEqPreset(id)}
+              onSetEqPreamp={(db) => engineRef.current?.setEqPreamp(db)}
               onSetEqBand={(idx, gain) => engineRef.current?.setEqBand(idx, gain)}
+              onToggleEqBypass={() => engineRef.current?.setEqBypass(!snapshot.eqBypassed)}
               onResetEq={() => engineRef.current?.resetEq()}
               onSetReverbWet={(wet) => engineRef.current?.setReverbWet(wet)}
               onSetSleepTimer={(mins) => engineRef.current?.setSleepTimer(mins)}

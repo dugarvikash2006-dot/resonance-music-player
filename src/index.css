@@ -13,3 +13,12 @@
     font-feature-settings: "cv02", "cv03", "cv04", "cv11";
   }
 }
+
+.eq-vertical-slider {
+  writing-mode: vertical-lr;
+  direction: rtl;
+  height: 9rem;
+  width: 1.5rem;
+  cursor: pointer;
+  accent-color: rgb(var(--accent-rgb));
+}

@@ -4,11 +4,15 @@ import {
   clampCrossfadeSeconds,
   clampEqGain,
   computeSleepFadeGain,
+  dbToLinearGain,
   DEFAULT_EQ_GAINS,
   EQ_BANDS,
   equalPowerGains,
+  findEqPreset,
+  PEAKING_Q_FACTOR,
   type EqGains,
 } from './dspMath';
+import { loadEqState, saveEqState } from './eqStorage';
 
 export interface PlayerSnapshot {
   currentTrack: TrackRecord | null;
@@ -18,7 +22,10 @@ export interface PlayerSnapshot {
   volume: number;
   audioMode: AudioMode;
   crossfadeSeconds: number;
+  eqPreset: string;
+  eqPreampDb: number;
   eqGains: EqGains;
+  eqBypassed: boolean;
   reverbWet: number;
   sleepRemainingSeconds: number | null;
 }
@@ -77,6 +84,7 @@ function buildImpulseResponse(ctx: AudioContext, durationSeconds = 2.4, decay = 
 
 export class AudioEngine {
   private ctx: AudioContext | null = null;
+  private preampGain: GainNode | null = null;
   private eqFilters: BiquadFilterNode[] = [];
   private dryGain: GainNode | null = null;
   private wetGain: GainNode | null = null;
@@ -97,12 +105,20 @@ export class AudioEngine {
   private volume = 0.85;
   private audioMode: AudioMode = 'normal';
   private crossfadeSeconds = 3;
+  private eqPreset = 'flat';
+  private eqPreampDb = 0;
   private eqGains: EqGains = [...DEFAULT_EQ_GAINS] as EqGains;
+  private eqBypassed = false;
   private reverbWet = 0;
   private sleepEndAt: number | null = null;
 
   constructor(callbacks: AudioEngineCallbacks = {}) {
     this.callbacks = callbacks;
+    const savedEq = loadEqState();
+    this.eqPreset = savedEq.presetId;
+    this.eqPreampDb = savedEq.preampDb;
+    this.eqGains = [...savedEq.gains] as EqGains;
+    this.eqBypassed = savedEq.bypassed;
     this.decks = [this.createDeck(0), this.createDeck(1)];
     this.registerMediaSessionHandlers();
   }
@@ -128,7 +144,10 @@ export class AudioEngine {
       volume: this.volume,
       audioMode: this.audioMode,
       crossfadeSeconds: this.crossfadeSeconds,
+      eqPreset: this.eqPreset,
+      eqPreampDb: this.eqPreampDb,
       eqGains: [...this.eqGains] as EqGains,
+      eqBypassed: this.eqBypassed,
       reverbWet: this.reverbWet,
       sleepRemainingSeconds: this.getSleepRemainingSeconds(),
     };
@@ -246,24 +265,48 @@ export class AudioEngine {
     this.emitState();
   }
 
+  public setEqPreamp(db: number): void {
+    this.eqPreampDb = clampEqGain(db);
+    this.eqPreset = 'custom';
+    this.applyEqToGraph();
+    this.persistEqState();
+    this.emitState();
+  }
+
   public setEqBand(bandIndex: number, gainDb: number): void {
     if (bandIndex < 0 || bandIndex >= EQ_BANDS.length) return;
-    const clamped = clampEqGain(gainDb);
-    this.eqGains[bandIndex] = clamped;
-    const filter = this.eqFilters[bandIndex];
-    if (filter && this.ctx) {
-      filter.gain.setTargetAtTime(clamped, this.ctx.currentTime, 0.02);
-    }
+    this.eqGains[bandIndex] = clampEqGain(gainDb);
+    this.eqPreset = 'custom';
+    this.applyEqToGraph();
+    this.persistEqState();
+    this.emitState();
+  }
+
+  public selectEqPreset(presetId: string): void {
+    const preset = findEqPreset(presetId);
+    if (!preset) return;
+    this.eqPreset = preset.id;
+    this.eqPreampDb = clampEqGain(preset.preampDb);
+    this.eqGains = [...preset.gains] as EqGains;
+    this.applyEqToGraph();
+    this.persistEqState();
+    this.emitState();
+  }
+
+  public setEqBypass(bypassed: boolean): void {
+    this.eqBypassed = bypassed;
+    this.applyEqToGraph();
+    this.persistEqState();
     this.emitState();
   }
 
   public resetEq(): void {
+    this.eqPreset = 'flat';
+    this.eqPreampDb = 0;
     this.eqGains = [...DEFAULT_EQ_GAINS] as EqGains;
-    if (this.ctx) {
-      for (let i = 0; i < this.eqFilters.length; i += 1) {
-        this.eqFilters[i].gain.setTargetAtTime(0, this.ctx.currentTime, 0.02);
-      }
-    }
+    this.eqBypassed = false;
+    this.applyEqToGraph();
+    this.persistEqState();
     this.emitState();
   }
 
@@ -348,18 +391,23 @@ export class AudioEngine {
     const ctx = new AudioContext();
     this.ctx = ctx;
 
-    // Build 5-band EQ chain
+    // Build master Preamp GainNode + 10-band ISO EQ chain
+    const preampGain = ctx.createGain();
+    preampGain.gain.value = this.eqBypassed ? 1 : dbToLinearGain(this.eqPreampDb);
+    this.preampGain = preampGain;
+
     this.eqFilters = EQ_BANDS.map((band, index) => {
       const filter = ctx.createBiquadFilter();
       filter.type = band.type;
       filter.frequency.value = band.frequency;
       if (band.type === 'peaking') {
-        filter.Q.value = 1.0;
+        filter.Q.value = PEAKING_Q_FACTOR;
       }
-      filter.gain.value = this.eqGains[index];
+      filter.gain.value = this.eqBypassed ? 0 : this.eqGains[index];
       return filter;
     });
 
+    preampGain.connect(this.eqFilters[0]);
     for (let i = 0; i < this.eqFilters.length - 1; i += 1) {
       this.eqFilters[i].connect(this.eqFilters[i + 1]);
     }
@@ -392,21 +440,41 @@ export class AudioEngine {
     this.masterGain = masterGain;
     this.analyser = analyser;
 
-    // Connect both decks into the shared EQ -> Reverb -> Master -> Analyser chain
-    const firstEq = this.eqFilters[0];
+    // Connect both decks into Preamp -> 10-Band EQ -> Reverb -> Master -> Analyser
     for (let i = 0; i < 2; i += 1) {
       const deck = this.decks[i];
       const source = ctx.createMediaElementSource(deck.audio);
       const deckGain = ctx.createGain();
       deckGain.gain.value = i === this.activeDeckIndex ? 1 : 0;
       source.connect(deckGain);
-      deckGain.connect(firstEq);
+      deckGain.connect(preampGain);
       deck.source = source;
       deck.gain = deckGain;
     }
 
     this.applyReverbGains();
     this.applyMasterGain();
+  }
+
+  private applyEqToGraph(): void {
+    if (!this.ctx) return;
+    const now = this.ctx.currentTime;
+    const targetPreamp = this.eqBypassed ? 1 : dbToLinearGain(this.eqPreampDb);
+    this.preampGain?.gain.setTargetAtTime(targetPreamp, now, 0.02);
+
+    for (let i = 0; i < this.eqFilters.length; i += 1) {
+      const targetDb = this.eqBypassed ? 0 : this.eqGains[i];
+      this.eqFilters[i].gain.setTargetAtTime(targetDb, now, 0.02);
+    }
+  }
+
+  private persistEqState(): void {
+    saveEqState({
+      presetId: this.eqPreset,
+      preampDb: this.eqPreampDb,
+      gains: [...this.eqGains] as EqGains,
+      bypassed: this.eqBypassed,
+    });
   }
 
   private async resumeContext(): Promise<void> {

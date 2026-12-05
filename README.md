@@ -32,7 +32,8 @@ Implemented via `MusicPlayerDB` (`Dexie`):
 ### 2. Web Audio API DSP Chain (`src/audio/audioEngine.ts`)
 
 - Dual-deck architecture (`Deck 0` / `Deck 1`) for gapless preload transitions and equal-power crossfading ($\cos/\sin$ curves via `src/audio/dspMath.ts`).
-- Graph: `MediaElementSource → Deck Crossfade Gain → 5-Band EQ (60 Hz, 230 Hz, 910 Hz, 3.6 kHz, 14 kHz BiquadFilterNodes) → Reverb (ConvolverNode + dry/wet GainNodes) → Master Gain (Sleep Timer fade-out) → AnalyserNode → Destination`.
+- Graph: `MediaElementSource → Deck Crossfade Gain → Preamp GainNode (-12dB to +12dB) → 10-Band ISO Graphic EQ (31Hz lowshelf, 62Hz–8kHz peaking Q=1.41, 16kHz highshelf) → Reverb (ConvolverNode + dry/wet GainNodes) → Master Gain (Sleep Timer fade-out) → AnalyserNode → Destination`.
+- 11 curated EQ presets grouped into *Moods & Everyday* and *Audiophile Profiles*, EQ On/Off bypass toggle, Reset to Flat, and `localStorage` persistence (`src/audio/eqStorage.ts`).
 - Slowed + Reverb mode (`playbackRate = 0.85`, `preservesPitch = false`, algorithmic stereo impulse response reverb mix).
 - Sleep Timer with smooth Master Gain fade-out during the final 10 seconds.
 - `navigator.mediaSession` integration for macOS media keys, lock-screen metadata, and seek controls, revoking `URL.createObjectURL` instances on every track transition and cleanup.
@@ -61,7 +62,7 @@ Implemented via `MusicPlayerDB` (`Dexie`):
 ## Phased Roadmap
 
 - [x] **Phase 1 — Foundation & Backup:** Vite + React + strict TypeScript + Tailwind CSS v4, Dexie schema (`src/db/db.ts`), One-Click JSON Backup & Restore (`src/utils/backup.ts`, `src/components/BackupPanel.tsx`).
-- [x] **Phase 2 — Importer & Audio Engine:** Local file/folder importer (`src/utils/importer.ts` using `parseBlob`), dual-deck Web Audio DSP engine (`src/audio/audioEngine.ts` with 5-band EQ, equal-power crossfade, Slowed + Reverb, sleep timer), Media Session API, and minimalist player/library UI (`src/components/LibraryPanel.tsx`, `src/components/DspControls.tsx`, `src/components/PlayerBar.tsx`).
+- [x] **Phase 2 — Importer & Audio Engine:** Local file/folder importer (`src/utils/importer.ts` using `parseBlob`), dual-deck Web Audio DSP engine (`src/audio/audioEngine.ts` with Preamp + 10-band ISO EQ, 11 curated presets, bypass toggle, `localStorage` persistence, equal-power crossfade, Slowed + Reverb, sleep timer), Media Session API, and minimalist player/library UI (`src/components/LibraryPanel.tsx`, `src/components/DspControls.tsx`, `src/components/PlayerBar.tsx`).
 - [x] **Phase 3 — Library UX & Visuals:** Playlists CRUD (`src/utils/playlists.ts`, `src/components/PlaylistsPanel.tsx`), Fisher-Yates shuffle (`src/utils/shuffle.ts`), `Cmd + K` Command Palette (`src/components/CommandPalette.tsx`), dynamic album-art theming (`src/utils/theme.ts`), thin-line `AnalyserNode` visualizer (`src/components/Visualizer.tsx`), and offline-cached LRCLIB synced lyrics (`src/utils/lrc.ts`, `src/utils/lyrics.ts`, `src/components/LyricsPanel.tsx`).
 - [ ] **Phase 4 — Telemetry & Wrapped:** Listening telemetry logging, GitHub-style Listening Heatmap, Skip Graveyard storage cleaner, Year-End Wrapped swipeable story cards.
 - [ ] **Phase 5 — Adaptive Taste Engine:** `tasteEngine.ts` EMA learning loop, Smart Shuffle (85/15), Curated Mixes, Vibe Radio.
