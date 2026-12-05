@@ -1,56 +1,121 @@
-import { useCallback, useEffect, useState } from 'react';
-import { Database, Disc3 } from 'lucide-react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { Disc3 } from 'lucide-react';
+import { AudioEngine, type PlayerSnapshot } from './audio/audioEngine';
+import { DEFAULT_EQ_GAINS } from './audio/dspMath';
 import { BackupPanel } from './components/BackupPanel';
-import { db } from './db/db';
+import { DspControls } from './components/DspControls';
+import { LibraryPanel } from './components/LibraryPanel';
+import { PlayerBar } from './components/PlayerBar';
+import { db, type TrackRecord } from './db/db';
 
-interface StoreCounts {
-  tracks: number;
-  playlists: number;
-  listeningLogs: number;
-  tasteWeights: number;
-  lyricsCache: number;
-}
-
-const INITIAL_COUNTS: StoreCounts = {
-  tracks: 0,
-  playlists: 0,
-  listeningLogs: 0,
-  tasteWeights: 0,
-  lyricsCache: 0,
+const INITIAL_SNAPSHOT: PlayerSnapshot = {
+  currentTrack: null,
+  isPlaying: false,
+  currentTime: 0,
+  duration: 0,
+  volume: 0.85,
+  audioMode: 'normal',
+  crossfadeSeconds: 3,
+  eqGains: [...DEFAULT_EQ_GAINS],
+  reverbWet: 0,
+  sleepRemainingSeconds: null,
 };
 
 export function App() {
-  const [counts, setCounts] = useState<StoreCounts>(INITIAL_COUNTS);
-  const [dbReady, setDbReady] = useState(false);
+  const [tracks, setTracks] = useState<TrackRecord[]>([]);
+  const [snapshot, setSnapshot] = useState<PlayerSnapshot>(INITIAL_SNAPSHOT);
+  const [activeTab, setActiveTab] = useState<'library' | 'dsp' | 'backup'>('library');
 
-  const refreshCounts = useCallback(async () => {
-    const [tracks, playlists, listeningLogs, tasteWeights, lyricsCache] = await Promise.all([
-      db.tracks.count(),
-      db.playlists.count(),
-      db.listeningLogs.count(),
-      db.tasteWeights.count(),
-      db.lyricsCache.count(),
-    ]);
-    setCounts({ tracks, playlists, listeningLogs, tasteWeights, lyricsCache });
-    setDbReady(true);
+  const tracksRef = useRef<TrackRecord[]>([]);
+  tracksRef.current = tracks;
+
+  const engineRef = useRef<AudioEngine | null>(null);
+
+  const refreshTracks = useCallback(async () => {
+    const all = await db.tracks.orderBy('addedAt').toArray();
+    setTracks(all);
   }, []);
 
   useEffect(() => {
-    void refreshCounts();
-  }, [refreshCounts]);
+    void refreshTracks();
+  }, [refreshTracks]);
 
-  const stores: Array<{ label: string; key: keyof StoreCounts }> = [
-    { label: 'tracks', key: 'tracks' },
-    { label: 'playlists', key: 'playlists' },
-    { label: 'listeningLogs', key: 'listeningLogs' },
-    { label: 'tasteWeights', key: 'tasteWeights' },
-    { label: 'lyricsCache', key: 'lyricsCache' },
-  ];
+  const getAdjacentTrack = useCallback((offset: 1 | -1): TrackRecord | null => {
+    const list = tracksRef.current;
+    if (list.length === 0) return null;
+    const currentId = engineRef.current?.getSnapshot().currentTrack?.id;
+    const idx = currentId ? list.findIndex((t) => t.id === currentId) : -1;
+    if (idx === -1) return list[0];
+    return list[(idx + offset + list.length) % list.length];
+  }, []);
+
+  useEffect(() => {
+    const engine = new AudioEngine({
+      onStateChange: setSnapshot,
+      onRequestNextTrack: () => getAdjacentTrack(1),
+      onRequestPrevTrack: () => getAdjacentTrack(-1),
+      onTrackDurationResolved: (trackId, duration) => {
+        setTracks((prev) =>
+          prev.map((t) => (t.id === trackId ? { ...t, duration } : t)),
+        );
+      },
+    });
+    engineRef.current = engine;
+
+    return () => {
+      engine.dispose();
+      engineRef.current = null;
+    };
+  }, [getAdjacentTrack]);
+
+  useEffect(() => {
+    function handleKeyDown(event: KeyboardEvent) {
+      if (
+        event.code === 'Space' &&
+        !(event.target instanceof HTMLInputElement) &&
+        !(event.target instanceof HTMLTextAreaElement) &&
+        !(event.target instanceof HTMLButtonElement)
+      ) {
+        event.preventDefault();
+        void engineRef.current?.togglePlayPause();
+      }
+    }
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, []);
+
+  async function handleSelectTrack(track: TrackRecord) {
+    await engineRef.current?.playTrack(track);
+  }
+
+  async function handleDeleteTrack(trackId: string) {
+    if (snapshot.currentTrack?.id === trackId) {
+      engineRef.current?.stop();
+    }
+    await db.tracks.delete(trackId);
+    await refreshTracks();
+  }
+
+  function handleNext() {
+    const next = getAdjacentTrack(1);
+    if (next) void engineRef.current?.playTrack(next);
+  }
+
+  function handlePrev() {
+    const prev = getAdjacentTrack(-1);
+    if (prev) void engineRef.current?.playTrack(prev);
+  }
+
+  const tabs = [
+    { id: 'library', label: 'Library' },
+    { id: 'dsp', label: 'DSP & EQ' },
+    { id: 'backup', label: 'Backup' },
+  ] as const;
 
   return (
-    <div className="min-h-screen bg-zinc-950 text-zinc-100">
-      <div className="mx-auto flex max-w-3xl flex-col gap-8 px-6 py-14">
-        <header className="flex items-center justify-between border-b border-zinc-800/80 pb-6">
+    <div className="flex min-h-screen flex-col bg-zinc-950 text-zinc-100">
+      <div className="mx-auto flex w-full max-w-4xl flex-1 flex-col gap-6 px-6 py-10">
+        <header className="flex flex-wrap items-center justify-between gap-4 border-b border-zinc-800/80 pb-5">
           <div className="flex items-center gap-3">
             <div className="flex h-9 w-9 items-center justify-center rounded-lg border border-zinc-800 bg-zinc-900">
               <Disc3 className="h-4 w-4 text-zinc-300" />
@@ -64,43 +129,67 @@ export function App() {
               </p>
             </div>
           </div>
-          <span className="rounded-full border border-zinc-800 bg-zinc-900/70 px-3 py-1 text-[11px] font-medium text-zinc-400">
-            Phase 1 · Storage Ready
-          </span>
+
+          <nav aria-label="Primary sections" className="flex items-center gap-1 rounded-lg border border-zinc-800 bg-zinc-900/60 p-1 text-xs">
+            {tabs.map((tab) => (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => setActiveTab(tab.id)}
+                className={`rounded-md px-3 py-1.5 transition-colors ${
+                  activeTab === tab.id
+                    ? 'bg-zinc-800 text-zinc-100 font-medium'
+                    : 'text-zinc-400 hover:text-zinc-200'
+                }`}
+              >
+                {tab.label}
+              </button>
+            ))}
+          </nav>
         </header>
 
-        <section className="rounded-xl border border-zinc-800/80 bg-zinc-900/40 p-6">
-          <div className="flex items-center justify-between border-b border-zinc-800/70 pb-4">
-            <div className="flex items-center gap-2">
-              <Database className="h-4 w-4 text-zinc-400" />
-              <h2 className="text-sm font-medium tracking-wide text-zinc-100">
-                IndexedDB Schema
-              </h2>
-            </div>
-            <span className="text-[11px] text-zinc-500">
-              {dbReady ? 'Dexie v1 connected' : 'Connecting…'}
-            </span>
-          </div>
+        <main className="flex-1">
+          {activeTab === 'library' && (
+            <LibraryPanel
+              tracks={tracks}
+              currentTrackId={snapshot.currentTrack?.id ?? null}
+              isPlaying={snapshot.isPlaying}
+              onSelectTrack={handleSelectTrack}
+              onDeleteTrack={handleDeleteTrack}
+              onLibraryChanged={refreshTracks}
+            />
+          )}
 
-          <dl className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-5">
-            {stores.map((store) => (
-              <div
-                key={store.key}
-                className="rounded-lg border border-zinc-800/80 bg-zinc-950/60 px-3.5 py-3"
-              >
-                <dt className="truncate font-mono text-[11px] text-zinc-500">
-                  {store.label}
-                </dt>
-                <dd className="mt-1 text-lg font-medium tabular-nums text-zinc-100">
-                  {counts[store.key]}
-                </dd>
-              </div>
-            ))}
-          </dl>
-        </section>
+          {activeTab === 'dsp' && (
+            <DspControls
+              audioMode={snapshot.audioMode}
+              crossfadeSeconds={snapshot.crossfadeSeconds}
+              eqGains={snapshot.eqGains}
+              reverbWet={snapshot.reverbWet}
+              sleepRemainingSeconds={snapshot.sleepRemainingSeconds}
+              onSetAudioMode={(mode) => engineRef.current?.setAudioMode(mode)}
+              onSetCrossfade={(sec) => engineRef.current?.setCrossfadeSeconds(sec)}
+              onSetEqBand={(idx, gain) => engineRef.current?.setEqBand(idx, gain)}
+              onResetEq={() => engineRef.current?.resetEq()}
+              onSetReverbWet={(wet) => engineRef.current?.setReverbWet(wet)}
+              onSetSleepTimer={(mins) => engineRef.current?.setSleepTimer(mins)}
+            />
+          )}
 
-        <BackupPanel onDatabaseChanged={refreshCounts} />
+          {activeTab === 'backup' && (
+            <BackupPanel onDatabaseChanged={refreshTracks} />
+          )}
+        </main>
       </div>
+
+      <PlayerBar
+        snapshot={snapshot}
+        onTogglePlay={() => void engineRef.current?.togglePlayPause()}
+        onPrev={handlePrev}
+        onNext={handleNext}
+        onSeek={(seconds) => engineRef.current?.seek(seconds)}
+        onVolumeChange={(volume) => engineRef.current?.setVolume(volume)}
+      />
     </div>
   );
 }

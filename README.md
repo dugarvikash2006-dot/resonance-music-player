@@ -2,7 +2,7 @@
 
 A minimalist, dark-mode-first personal music player web app where users import local audio files (`.m4a`, `.mp3`, `.mp4`), play them through a custom Web Audio API DSP engine, track listening telemetry for Year-End Wrapped, and train a lightweight client-side taste model that adapts over time.
 
-> **Status:** Phase 1 complete (Project scaffold, Dexie IndexedDB schema, and JSON Backup & Restore). Phases 2–6 are planned.
+> **Status:** Phase 1 & Phase 2 complete (Project scaffold, Dexie IndexedDB schema, JSON Backup & Restore, local file/folder importer via `music-metadata`, dual-deck Web Audio DSP engine, and Media Session API). Phases 3–6 are planned.
 
 ---
 
@@ -29,14 +29,20 @@ Implemented via `MusicPlayerDB` (`Dexie`):
 - **`tasteWeights`**: `id` (composite key `${featureKey}::${audioMode}::${timeBucket}`), `featureKey`, `audioMode`, `timeBucket`, `weight`, `updatedAt`
 - **`lyricsCache`**: `trackId`, `plainLyrics?`, `syncedLyrics?`, `fetchedAt`
 
-### 2. Web Audio API DSP Chain *(Planned — Phase 2)*
+### 2. Web Audio API DSP Chain (`src/audio/audioEngine.ts`)
 
-- Dual-deck architecture for gapless playback and equal-power crossfading.
-- Graph: `MediaElementSource → 5-Band EQ (BiquadFilterNodes) → Reverb (ConvolverNode + dry/wet GainNodes) → Master Gain → AnalyserNode → Destination`.
-- Slowed + Reverb mode (`playbackRate` ~0.85, `preservesPitch = false`, wet reverb mix).
-- `navigator.mediaSession` integration for OS media keys and lock-screen controls.
+- Dual-deck architecture (`Deck 0` / `Deck 1`) for gapless preload transitions and equal-power crossfading ($\cos/\sin$ curves via `src/audio/dspMath.ts`).
+- Graph: `MediaElementSource → Deck Crossfade Gain → 5-Band EQ (60 Hz, 230 Hz, 910 Hz, 3.6 kHz, 14 kHz BiquadFilterNodes) → Reverb (ConvolverNode + dry/wet GainNodes) → Master Gain (Sleep Timer fade-out) → AnalyserNode → Destination`.
+- Slowed + Reverb mode (`playbackRate = 0.85`, `preservesPitch = false`, algorithmic stereo impulse response reverb mix).
+- Sleep Timer with smooth Master Gain fade-out during the final 10 seconds.
+- `navigator.mediaSession` integration for macOS media keys, lock-screen metadata, and seek controls, revoking `URL.createObjectURL` instances on every track transition and cleanup.
 
-### 3. Self-Training Taste Engine *(Planned — Phase 5)*
+### 3. Local File & Folder Importer (`src/utils/importer.ts`)
+
+- Imports `.m4a`, `.mp3`, `.mp4`, and browser-supported `audio/*` files via single-file or folder (`webkitdirectory`) selection.
+- Parses tags, duration, BPM, and embedded cover artwork locally using `music-metadata` (`parseBlob` + `selectCover`), deduplicates by file signature, and persists in batches to IndexedDB (`db.tracks`).
+
+### 4. Self-Training Taste Engine *(Planned — Phase 5)*
 
 - Online Exponential Moving Average updates: `w_new = (1 - alpha) * w_old + alpha * R` (default `alpha = 0.15`).
 - Behavioral rewards `R`: early skip (`-1.0`), mid skip (`-0.4`), repeated fast-forwards (`-0.2`), rewind/scrub back (`+0.5`), full listen >80% (`+1.0`), manual replay (`+1.5`).
@@ -47,7 +53,7 @@ Implemented via `MusicPlayerDB` (`Dexie`):
 ## Phased Roadmap
 
 - [x] **Phase 1 — Foundation & Backup:** Vite + React + strict TypeScript + Tailwind CSS v4, Dexie schema (`src/db/db.ts`), One-Click JSON Backup & Restore (`src/utils/backup.ts`, `src/components/BackupPanel.tsx`).
-- [ ] **Phase 2 — Importer & Audio Engine:** Local file/folder importer (`parseBlob`), dual-deck Web Audio DSP engine (5-band EQ, crossfade, Slowed + Reverb, sleep timer), Media Session API.
+- [x] **Phase 2 — Importer & Audio Engine:** Local file/folder importer (`src/utils/importer.ts` using `parseBlob`), dual-deck Web Audio DSP engine (`src/audio/audioEngine.ts` with 5-band EQ, equal-power crossfade, Slowed + Reverb, sleep timer), Media Session API, and minimalist player/library UI (`src/components/LibraryPanel.tsx`, `src/components/DspControls.tsx`, `src/components/PlayerBar.tsx`).
 - [ ] **Phase 3 — Library UX & Visuals:** Playlists CRUD, Fisher-Yates shuffle, `Cmd + K` Command Palette, dynamic album-art theming, thin-line `AnalyserNode` visualizer, offline-cached LRCLIB synced lyrics.
 - [ ] **Phase 4 — Telemetry & Wrapped:** Listening telemetry logging, GitHub-style Listening Heatmap, Skip Graveyard storage cleaner, Year-End Wrapped swipeable story cards.
 - [ ] **Phase 5 — Adaptive Taste Engine:** `tasteEngine.ts` EMA learning loop, Smart Shuffle (85/15), Curated Mixes, Vibe Radio.
