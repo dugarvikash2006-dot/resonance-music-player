@@ -1,10 +1,33 @@
-import { defineConfig } from 'vite';
+import { defineConfig, type Plugin } from 'vite';
 import react from '@vitejs/plugin-react';
 import tailwindcss from '@tailwindcss/vite';
 import { VitePWA } from 'vite-plugin-pwa';
+import { GET as handleDiscoverGet } from './api/discover.ts';
+
+function localDiscoverApiPlugin(): Plugin {
+  return {
+    name: 'local-discover-api',
+    configureServer(server) {
+      server.middlewares.use('/api/discover', async (req, res, next) => {
+        const typedReq = req as { url?: string; method?: string };
+        if (typedReq.method && typedReq.method !== 'GET') {
+          next();
+          return;
+        }
+        const reqUrl = new URL(typedReq.url ?? '/', 'http://localhost');
+        const apiUrl = new URL(`/api/discover${reqUrl.search}`, 'http://localhost');
+        const response = await handleDiscoverGet(new Request(apiUrl));
+        res.statusCode = response.status;
+        response.headers.forEach((value, key) => res.setHeader(key, value));
+        res.end(await response.text());
+      });
+    },
+  };
+}
 
 export default defineConfig({
   plugins: [
+    localDiscoverApiPlugin(),
     react(),
     tailwindcss(),
     VitePWA({

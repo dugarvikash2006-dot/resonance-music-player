@@ -9,7 +9,7 @@ import type {
 import { buildCuratedMixes, type CuratedMix } from '../engine/tasteMath';
 import { getTimeBucket } from '../utils/analytics';
 import { formatDuration } from '../utils/format';
-import { LastfmDiscovery } from './LastfmDiscovery';
+import { SimilarDiscovery } from './SimilarDiscovery';
 
 interface MixesPanelProps {
   tracks: TrackRecord[];
@@ -242,7 +242,7 @@ export function MixesPanel({
         )}
       </section>
 
-      <LastfmDiscovery
+      <SimilarDiscovery
         seedTrack={seedTrack}
         allTracks={tracks}
         onPlayTrack={onPlayTrack}

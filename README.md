@@ -2,7 +2,7 @@
 
 A minimalist, dark-mode-first personal music player web app where users import local audio files (`.m4a`, `.mp3`, `.mp4`), play them through a custom Web Audio API DSP engine, track listening telemetry for Year-End Wrapped, and train a lightweight client-side taste model that adapts over time.
 
-> **Status:** All 6 phases complete (Project scaffold, Dexie schema, JSON Backup & Restore, local audio importer, dual-deck Web Audio DSP engine with Preamp + 10-band ISO EQ, Media Session, Playlists CRUD, Fisher-Yates & Smart Shuffle 85/15, `Cmd + K` Command Palette, dynamic album-art theming, thin-line visualizer, offline-cached LRCLIB synced lyrics + auto-enrichment, telemetry, Heatmap, Skip Graveyard, Wrapped, self-training Taste Engine with Curated Mixes & 1-Song Vibe Radio, Last.fm discovery via Vercel proxy, and `vite-plugin-pwa` offline Service Worker).
+> **Status:** All 6 phases complete (Project scaffold, Dexie schema, JSON Backup & Restore, local audio importer, dual-deck Web Audio DSP engine with Preamp + 10-band ISO EQ, Media Session, Playlists CRUD, Fisher-Yates & Smart Shuffle 85/15, `Cmd + K` Command Palette, dynamic album-art theming, thin-line visualizer, offline-cached LRCLIB synced lyrics + auto-enrichment, telemetry, Heatmap, Skip Graveyard, Wrapped, self-training Taste Engine with Curated Mixes & 1-Song Vibe Radio, zero-key Deezer + iTunes similar discovery, and `vite-plugin-pwa` offline Service Worker).
 
 ---
 
@@ -13,7 +13,7 @@ A minimalist, dark-mode-first personal music player web app where users import l
 - **Local Storage:** `dexie` (IndexedDB)
 - **Metadata Parsing:** `music-metadata` (`parseBlob`)
 - **Offline Support:** `vite-plugin-pwa` (`registerType: 'autoUpdate'`, Workbox Service Worker + Web App Manifest)
-- **Architecture Principle:** 100% client-side playback, analytics, and taste-model training. Only LRCLIB lyrics and Last.fm discovery will make optional network calls with local caching.
+- **Architecture Principle:** 100% client-side playback, analytics, and taste-model training. Only LRCLIB/iTunes metadata enrichment and zero-key Deezer + iTunes discovery make optional network calls with local caching.
 
 ---
 
@@ -64,11 +64,11 @@ Implemented via `MusicPlayerDB` (`Dexie`):
 - **Behavioral Rewards `R`:** Early skip (`-1.0`), mid skip (`-0.4`), repeated fast-forwards (`-0.2`), rewind/scrub back (`+0.5`), full listen >80% (`+1.0`), manual replay (`+1.5`).
 - **Smart Shuffle (85 / 15) & Mixes (`src/components/MixesPanel.tsx`):** 3-state shuffle toggle (`Off` → `Fisher-Yates` → `Smart 85/15`), Curated Mixes (*On Repeat*, *Forgotten Favorites*, *Late Night Mix*), and offline **1-Song Vibe Radio** seeded from any track.
 
-### 7. Last.fm Discovery, Offline PWA & Vercel Deployment (Phase 6)
+### 7. Zero-Key Discovery, Offline PWA & Vercel Deployment (Phase 6)
 
-- **Last.fm Serverless Proxy (`api/lastfm.ts`, `src/utils/lastfm.ts`, `src/components/LastfmDiscovery.tsx`):** Proxies `track.getSimilar` / `artist.getSimilar` via `LASTFM_API_KEY` on Vercel (with an optional local `localStorage` API key fallback for `vite dev`), caches results offline, and links matches already inside your local library.
-- **Offline PWA (`vite.config.ts`, `src/main.tsx`, `public/`):** `vite-plugin-pwa` generates the Service Worker (`sw.js`) and Web App Manifest (`manifest.webmanifest`) with `navigateFallbackDenylist: [/^\/api\//]` so `/api/lastfm` stays live while the app shell runs 100% offline.
-- **Vercel Deployment (`vercel.json`):** Configured for Vite SPA rewrites excluding `/api/*`, plus Service Worker `no-cache` headers. Set `LASTFM_API_KEY` in Vercel Project Settings → Environment Variables before deploying.
+- **Deezer + iTunes Discovery Proxy (`api/discover.ts`, `src/utils/discover.ts`, `src/components/SimilarDiscovery.tsx`):** Zero-key serverless proxy (also wired into `vite dev` middleware in `vite.config.ts`) that queries Deezer artist radio and related artists with an iTunes Search fallback, caches results offline, and links matches already inside your local library.
+- **Offline PWA (`vite.config.ts`, `src/main.tsx`, `public/`):** `vite-plugin-pwa` generates the Service Worker (`sw.js`) and Web App Manifest (`manifest.webmanifest`) with `navigateFallbackDenylist: [/^\/api\//]` so `/api/discover` stays live while the app shell runs 100% offline.
+- **Vercel Deployment (`vercel.json`):** Configured for Vite SPA rewrites excluding `/api/*`, plus Service Worker `no-cache` headers — zero environment variables or paid API keys required.
 
 ---
 
@@ -79,7 +79,7 @@ Implemented via `MusicPlayerDB` (`Dexie`):
 - [x] **Phase 3 — Library UX & Visuals:** Playlists CRUD (`src/utils/playlists.ts`, `src/components/PlaylistsPanel.tsx`), Fisher-Yates shuffle (`src/utils/shuffle.ts`), `Cmd + K` Command Palette (`src/components/CommandPalette.tsx`), dynamic album-art theming (`src/utils/theme.ts`), thin-line `AnalyserNode` visualizer (`src/components/Visualizer.tsx`), and offline-cached LRCLIB synced lyrics (`src/utils/lrc.ts`, `src/utils/lyrics.ts`, `src/components/LyricsPanel.tsx`).
 - [x] **Phase 4 — Telemetry & Wrapped:** Listening telemetry logging (`src/utils/telemetry.ts`), GitHub-style Listening Heatmap (`src/components/ListeningHeatmap.tsx`), Skip Graveyard storage cleaner (`src/components/SkipGraveyard.tsx`), and Year-End Wrapped swipeable story cards (`src/components/WrappedCards.tsx`, `src/components/InsightsPanel.tsx`).
 - [x] **Phase 5 — Adaptive Taste Engine:** `src/engine/tasteEngine.ts` + `src/engine/tasteMath.ts` EMA learning loop, Smart Shuffle (85/15), Curated Mixes (*On Repeat*, *Forgotten Favorites*, *Late Night Mix*), and 1-song Vibe Radio (`src/components/MixesPanel.tsx`).
-- [x] **Phase 6 — Discovery & PWA:** Last.fm similar song discovery (`api/lastfm.ts`, `src/utils/lastfm.ts`, `src/components/LastfmDiscovery.tsx`), `vite-plugin-pwa` offline Service Worker (`vite.config.ts`, `src/main.tsx`, `public/`), and Vercel deployment config (`vercel.json`).
+- [x] **Phase 6 — Discovery & PWA:** Zero-key Deezer Radio/Related Artists + iTunes Catalog discovery (`api/discover.ts`, `src/utils/discover.ts`, `src/components/SimilarDiscovery.tsx`), `vite-plugin-pwa` offline Service Worker (`vite.config.ts`, `src/main.tsx`, `public/`), and Vercel deployment config (`vercel.json`).
 
 ---
 
