@@ -1,10 +1,15 @@
-import { Pause, Play, SkipBack, SkipForward, Volume2 } from 'lucide-react';
+import { Pause, Play, Shuffle, SkipBack, SkipForward, Volume2 } from 'lucide-react';
 import type { PlayerSnapshot } from '../audio/audioEngine';
 import { formatDuration } from '../utils/format';
 import { CoverArt } from './CoverArt';
+import { Visualizer } from './Visualizer';
 
 interface PlayerBarProps {
   snapshot: PlayerSnapshot;
+  analyser: AnalyserNode | null;
+  accentRgb: string;
+  shuffleEnabled: boolean;
+  onToggleShuffle: () => void;
   onTogglePlay: () => void;
   onPrev: () => void;
   onNext: () => void;
@@ -14,6 +19,10 @@ interface PlayerBarProps {
 
 export function PlayerBar({
   snapshot,
+  analyser,
+  accentRgb,
+  shuffleEnabled,
+  onToggleShuffle,
   onTogglePlay,
   onPrev,
   onNext,
@@ -23,8 +32,13 @@ export function PlayerBar({
   const { currentTrack, isPlaying, currentTime, duration, volume, audioMode } = snapshot;
 
   return (
-    <footer className="sticky bottom-0 z-20 border-t border-zinc-800/90 bg-zinc-950/90 backdrop-blur-md">
-      <div className="mx-auto flex max-w-4xl flex-col gap-3 px-6 py-4">
+    <footer
+      className="sticky bottom-0 z-20 border-t bg-zinc-950/90 backdrop-blur-md transition-colors duration-500"
+      style={{ borderColor: `rgb(${accentRgb} / 0.22)` }}
+    >
+      <div className="mx-auto flex max-w-4xl flex-col gap-2.5 px-6 py-3.5">
+        <Visualizer analyser={analyser} isPlaying={isPlaying} accentRgb={accentRgb} />
+
         <div className="flex items-center gap-3">
           <span className="w-10 font-mono text-[11px] tabular-nums text-zinc-500">
             {formatDuration(currentTime)}
@@ -38,7 +52,8 @@ export function PlayerBar({
             disabled={!currentTrack || duration <= 0}
             onChange={(e) => onSeek(Number(e.target.value))}
             aria-label="Seek playback position"
-            className="h-1 flex-1 cursor-pointer accent-zinc-100 disabled:cursor-not-allowed disabled:opacity-40"
+            style={{ accentColor: `rgb(${accentRgb})` }}
+            className="h-1 flex-1 cursor-pointer disabled:cursor-not-allowed disabled:opacity-40"
           />
           <span className="w-10 text-right font-mono text-[11px] tabular-nums text-zinc-500">
             {formatDuration(duration)}
@@ -64,12 +79,33 @@ export function PlayerBar({
                 )}
               </div>
               <p className="truncate text-xs text-zinc-500">
-                {currentTrack ? `${currentTrack.artist} · ${currentTrack.album}` : 'Select a track from your library'}
+                {currentTrack
+                  ? `${currentTrack.artist} · ${currentTrack.album}`
+                  : 'Select a track from your library'}
               </p>
             </div>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={onToggleShuffle}
+              aria-label="Toggle shuffle"
+              aria-pressed={shuffleEnabled}
+              style={
+                shuffleEnabled
+                  ? { color: `rgb(${accentRgb})`, borderColor: `rgb(${accentRgb} / 0.45)` }
+                  : undefined
+              }
+              className={`rounded-lg border p-2 transition-colors ${
+                shuffleEnabled
+                  ? 'bg-zinc-900'
+                  : 'border-transparent text-zinc-500 hover:bg-zinc-900 hover:text-zinc-200'
+              }`}
+            >
+              <Shuffle className="h-3.5 w-3.5" />
+            </button>
+
             <button
               type="button"
               onClick={onPrev}
@@ -85,7 +121,12 @@ export function PlayerBar({
               onClick={onTogglePlay}
               disabled={!currentTrack}
               aria-label={isPlaying ? 'Pause' : 'Play'}
-              className="flex h-9 w-9 items-center justify-center rounded-full bg-zinc-100 text-zinc-950 transition-colors hover:bg-white disabled:opacity-40"
+              style={
+                currentTrack
+                  ? { backgroundColor: `rgb(${accentRgb})` }
+                  : undefined
+              }
+              className="flex h-9 w-9 items-center justify-center rounded-full bg-zinc-100 text-zinc-950 transition-opacity hover:opacity-90 disabled:opacity-40"
             >
               {isPlaying ? (
                 <Pause className="h-4 w-4 fill-current" />
@@ -115,7 +156,8 @@ export function PlayerBar({
               value={volume}
               onChange={(e) => onVolumeChange(Number(e.target.value))}
               aria-label="Master volume"
-              className="h-1 w-full cursor-pointer accent-zinc-200"
+              style={{ accentColor: `rgb(${accentRgb})` }}
+              className="h-1 w-full cursor-pointer"
             />
           </div>
         </div>
