@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  buildDeduplicatedKeywordQuery,
   cleanTrackFilename,
   looksLikeMessyTitle,
   pickBestItunesMatch,
@@ -23,12 +24,31 @@ test('cleanTrackFilename extracts artist and strips download noise', () => {
   );
 });
 
-test('looksLikeMessyTitle detects YouTube rips even when artist is non-empty', () => {
+test('buildDeduplicatedKeywordQuery strips unbracketed Official Music Video and duplicates', () => {
+  assert.equal(
+    buildDeduplicatedKeywordQuery(
+      'Asim Azhar',
+      'Aarzu (with Asim Azhar) Official Music Video Asim Azhar, Noor, Khan, Madhurxo',
+      5,
+    ),
+    'Asim Azhar Aarzu Noor Khan',
+  );
+});
+
+test('looksLikeMessyTitle detects YouTube rips and messy artist tags', () => {
   assert.equal(
     looksLikeMessyTitle(
       'Dilfek - Rito Riba Siddhant Kaushal Arjun & Zahabiya Anshul Garg - Play DMF (128k)',
       'DILRUBA DILNASHEEN',
       'Unknown Album',
+    ),
+    true,
+  );
+  assert.equal(
+    looksLikeMessyTitle(
+      'Asim Azhar',
+      'Aarzu (with Asim Azhar) Official Music Video Asim Azhar, Noor, Khan, Madhurxo',
+      'Aarzu',
     ),
     true,
   );

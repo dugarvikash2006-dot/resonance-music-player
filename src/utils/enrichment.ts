@@ -2,7 +2,7 @@ import { db, type EnrichmentStatus, type TrackRecord } from '../db/db';
 import { getLyricsForTrack } from './lyrics';
 import { looksLikeMessyTitle, lookupTrackMetadata } from './metadataLookup';
 
-export const ENRICHMENT_VERSION = 2;
+export const ENRICHMENT_VERSION = 3;
 
 export interface EnrichTrackResult {
   status: EnrichmentStatus | 'offline';
@@ -47,6 +47,7 @@ export async function enrichTrack(
 
   let current = track;
   let metadataChanged = false;
+  let metadataTransientError = false;
 
   if (
     looksLikeMessyTitle(current.title, current.artist, current.album) ||
@@ -97,13 +98,8 @@ export async function enrichTrack(
       if (err instanceof DOMException && err.name === 'AbortError') {
         throw err;
       }
-      await db.tracks.update(current.id, { enrichmentStatus: 'pending' });
-      return {
-        status: 'offline',
-        updatedTrack: { ...current, enrichmentStatus: 'pending' },
-        metadataChanged: false,
-        lyricsUpdated: false,
-      };
+      // Do not block LRCLIB lyrics lookup if iTunes/MusicBrainz had a transient 503/network error
+      metadataTransientError = true;
     }
   }
 
@@ -137,8 +133,11 @@ export async function enrichTrack(
     hasLyrics = Boolean(lyricsRes.record?.syncedLyrics || lyricsRes.record?.plainLyrics);
   }
 
-  const finalStatus: EnrichmentStatus =
-    current.artist !== 'Unknown Artist' || hasLyrics ? 'complete' : 'unmatched';
+  const finalStatus: EnrichmentStatus = metadataTransientError
+    ? 'pending'
+    : current.artist !== 'Unknown Artist' || hasLyrics
+      ? 'complete'
+      : 'unmatched';
 
   await db.tracks.update(current.id, {
     enrichmentStatus: finalStatus,

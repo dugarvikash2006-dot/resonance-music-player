@@ -1,5 +1,9 @@
 import { db, type LyricsCacheRecord, type TrackRecord } from '../db/db';
-import { cleanTrackFilename } from './metadataLookup';
+import {
+  buildDeduplicatedKeywordQuery,
+  cleanTrackFilename,
+  stripNoiseText,
+} from './metadataLookup';
 
 interface LrclibResponse {
   trackName?: string | null;
@@ -38,7 +42,7 @@ function toCacheRecord(trackId: string, payload: LrclibResponse | null): LyricsC
 
 function primaryArtist(artist: string): string {
   if (!artist || artist === 'Unknown Artist') return '';
-  return artist.split(/\s*(?:&|,|feat\.?|ft\.?|x)\s*/i)[0].trim();
+  return stripNoiseText(artist).split(/\s*(?:&|,|feat\.?|ft\.?|x)\s*/i)[0].trim();
 }
 
 function pickBestLrclibItem(
@@ -48,14 +52,13 @@ function pickBestLrclibItem(
   const withText = items.filter((item) => item.syncedLyrics || item.plainLyrics);
   if (withText.length === 0) return null;
 
-  // Prefer synced lyrics and close duration match when duration is known
   const scored = withText.map((item) => {
     const hasSynced = Boolean(item.syncedLyrics);
     const durDiff =
       durationSec > 0 && typeof item.duration === 'number'
         ? Math.abs(item.duration - durationSec)
         : 0;
-    const withinDuration = durationSec <= 0 || durDiff <= 25;
+    const withinDuration = durationSec <= 0 || durDiff <= 45;
     return { item, hasSynced, durDiff, withinDuration };
   });
 
@@ -67,6 +70,21 @@ function pickBestLrclibItem(
   });
 
   return pool[0]?.item ?? null;
+}
+
+async function queryLrclibQ(
+  q: string,
+  durationSec: number,
+  signal?: AbortSignal,
+): Promise<LrclibResponse | null> {
+  if (!q.trim()) return null;
+  const res = await fetch(
+    `${LRCLIB_BASE}/search?${new URLSearchParams({ q }).toString()}`,
+    { signal },
+  );
+  if (!res.ok) return null;
+  const items = (await res.json()) as LrclibResponse[];
+  return pickBestLrclibItem(items, durationSec);
 }
 
 export async function getLyricsForTrack(
@@ -117,17 +135,14 @@ export async function getLyricsForTrack(
         best = pickBestLrclibItem(items, track.duration);
       }
 
-      // Fallback 2: free-text q= search (catches featuring artists / EP-named searches)
+      // Fallback 2: deduplicated free-text q= search (5 words, then 3 words)
       if (!best) {
-        const qText = [cleaned.title || track.title, leadArtist].filter(Boolean).join(' ');
-        const qParams = new URLSearchParams({ q: qText });
-        const qRes = await fetch(`${LRCLIB_BASE}/search?${qParams.toString()}`, {
-          signal: options.signal,
-        });
-        if (qRes.ok) {
-          const items = (await qRes.json()) as LrclibResponse[];
-          best = pickBestLrclibItem(items, track.duration);
-        }
+        const q5 = buildDeduplicatedKeywordQuery(track.title, track.artist, 5);
+        best = await queryLrclibQ(q5, track.duration, options.signal);
+      }
+      if (!best) {
+        const q3 = buildDeduplicatedKeywordQuery(track.title, track.artist, 3);
+        best = await queryLrclibQ(q3, track.duration, options.signal);
       }
 
       const record = toCacheRecord(track.id, best);
