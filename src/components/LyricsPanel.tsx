@@ -54,7 +54,7 @@ export function LyricsPanel({ track, currentTime, onSeek }: LyricsPanelProps) {
     return () => {
       requestAbortRef.current?.abort();
     };
-  }, [track?.id]);
+  }, [track?.id, track?.artist, track?.title]);
 
   const syncedLines = useMemo(
     () => (record?.syncedLyrics ? parseLrc(record.syncedLyrics) : []),
@@ -151,7 +151,7 @@ export function LyricsPanel({ track, currentTime, onSeek }: LyricsPanelProps) {
           {source === 'offline' && <WifiOff className="h-4 w-4 text-zinc-600" />}
           <p className="text-sm text-zinc-400">
             {source === 'offline'
-              ? 'Offline and no cached lyrics for this track.'
+              ? 'Offline — waiting for internet to fetch and cache lyrics automatically.'
               : 'No lyrics found on LRCLIB for this track.'}
           </p>
         </div>

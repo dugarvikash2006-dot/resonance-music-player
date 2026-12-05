@@ -49,7 +49,7 @@ Implemented via `MusicPlayerDB` (`Dexie`):
 - **Command Palette (`src/components/CommandPalette.tsx`):** Keyboard-first `Cmd + K` / `Ctrl + K` modal to search tracks, playlists, and playback/DSP actions.
 - **Dynamic Album-Art Theming (`src/utils/theme.ts`):** Samples cover art on an offscreen canvas (`URL.revokeObjectURL` cleaned up immediately) and updates `--accent-rgb` across the player bar, glow, and visualizer.
 - **Thin-Line Visualizer (`src/components/Visualizer.tsx`):** High-DPI canvas driven by `AudioEngine.getAnalyserNode()` while playing.
-- **Offline-Cached LRCLIB Lyrics (`src/utils/lrc.ts`, `src/utils/lyrics.ts`, `src/components/LyricsPanel.tsx`):** Queries LRCLIB (`/api/get` with `/api/search` fallback), caches responses in `db.lyricsCache`, parses LRC timestamps, auto-scrolls the active line, and supports click-to-seek.
+- **Offline-Cached LRCLIB Lyrics & Auto-Enrichment (`src/utils/lrc.ts`, `src/utils/lyrics.ts`, `src/utils/metadataLookup.ts`, `src/utils/enrichment.ts`, `src/components/LyricsPanel.tsx`):** Cleans messy filenames, resolves missing artist/title/album via zero-key iTunes Search + MusicBrainz when online, fetches LRCLIB synced/plain lyrics, caches everything in IndexedDB (`db.tracks`, `db.lyricsCache`, backfilling `db.listeningLogs`), and automatically waits for internet connectivity (`online` event) if imported or played offline.
 
 ### 5. Telemetry, Heatmap, Skip Graveyard & Wrapped (Phase 4)
 

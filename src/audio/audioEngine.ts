@@ -141,6 +141,17 @@ export class AudioEngine {
     return this.analyser;
   }
 
+  public updateCurrentTrackMetadata(updated: TrackRecord): void {
+    const active = this.getActiveDeck();
+    if (active.track?.id !== updated.id) return;
+    active.track = updated;
+    if (this.activeSession?.track.id === updated.id) {
+      this.activeSession.track = updated;
+    }
+    this.syncMediaSessionMetadata(updated);
+    this.emitState();
+  }
+
   public getSnapshot(): PlayerSnapshot {
     const active = this.getActiveDeck();
     const audio = active.audio;

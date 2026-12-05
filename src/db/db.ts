@@ -3,6 +3,8 @@ import Dexie, { type EntityTable } from 'dexie';
 export type AudioMode = 'normal' | 'slowed_reverb';
 export type TimeBucket = 'morning' | 'afternoon' | 'evening' | 'late_night';
 
+export type EnrichmentStatus = 'pending' | 'complete' | 'unmatched';
+
 export interface TrackRecord {
   id: string;
   title: string;
@@ -14,6 +16,7 @@ export interface TrackRecord {
   coverBlob?: Blob;
   bpm?: number;
   energy?: number;
+  enrichmentStatus?: EnrichmentStatus;
   addedAt: number;
 }
 

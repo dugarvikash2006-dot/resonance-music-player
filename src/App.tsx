@@ -16,6 +16,7 @@ import {
   type PlaylistRecord,
   type TrackRecord,
 } from './db/db';
+import { enrichTrack, trackNeedsEnrichment } from './utils/enrichment';
 import { removeTracksFromAllPlaylists } from './utils/playlists';
 import { fisherYatesShuffle } from './utils/shuffle';
 import { recordListeningLog } from './utils/telemetry';
@@ -50,6 +51,11 @@ export function App() {
   const [tracks, setTracks] = useState<TrackRecord[]>([]);
   const [playlists, setPlaylists] = useState<PlaylistRecord[]>([]);
   const [listeningLogs, setListeningLogs] = useState<ListeningLogRecord[]>([]);
+  const [cachedLyricsIds, setCachedLyricsIds] = useState<Set<string>>(new Set());
+  const [isOnline, setIsOnline] = useState<boolean>(
+    typeof navigator !== 'undefined' ? navigator.onLine : true,
+  );
+  const [isEnriching, setIsEnriching] = useState(false);
   const [activePlaylistId, setActivePlaylistId] = useState<string | null>(null);
   const [shuffleEnabled, setShuffleEnabled] = useState(false);
   const [shuffledIds, setShuffledIds] = useState<string[]>([]);
@@ -61,21 +67,106 @@ export function App() {
   const engineRef = useRef<AudioEngine | null>(null);
   const baseQueueRef = useRef<TrackRecord[]>([]);
   const orderedQueueRef = useRef<TrackRecord[]>([]);
+  const pendingTracksRef = useRef<TrackRecord[]>([]);
+  const enrichmentRunningRef = useRef(false);
 
   const refreshData = useCallback(async () => {
-    const [allTracks, allPlaylists, allLogs] = await Promise.all([
+    const [allTracks, allPlaylists, allLogs, lyricsKeys] = await Promise.all([
       db.tracks.orderBy('addedAt').toArray(),
       db.playlists.orderBy('createdAt').toArray(),
       db.listeningLogs.orderBy('timestamp').toArray(),
+      db.lyricsCache.toCollection().primaryKeys(),
     ]);
     setTracks(allTracks);
     setPlaylists(allPlaylists);
     setListeningLogs(allLogs);
+    setCachedLyricsIds(new Set(lyricsKeys));
   }, []);
 
   useEffect(() => {
     void refreshData();
   }, [refreshData]);
+
+  useEffect(() => {
+    const onOnline = () => setIsOnline(true);
+    const onOffline = () => setIsOnline(false);
+    window.addEventListener('online', onOnline);
+    window.addEventListener('offline', onOffline);
+    return () => {
+      window.removeEventListener('online', onOnline);
+      window.removeEventListener('offline', onOffline);
+    };
+  }, []);
+
+  const pendingTracks = useMemo(
+    () => tracks.filter((t) => trackNeedsEnrichment(t, cachedLyricsIds)),
+    [tracks, cachedLyricsIds],
+  );
+  pendingTracksRef.current = pendingTracks;
+  const hasPendingEnrichment = pendingTracks.length > 0;
+
+  const runEnrichmentQueue = useCallback(async (signal?: AbortSignal) => {
+    if (enrichmentRunningRef.current) return;
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
+
+    enrichmentRunningRef.current = true;
+    setIsEnriching(true);
+    const attemptedIds = new Set<string>();
+
+    try {
+      while (!signal?.aborted) {
+        if (typeof navigator !== 'undefined' && navigator.onLine === false) break;
+
+        const nextTrack = pendingTracksRef.current.find((t) => !attemptedIds.has(t.id));
+        if (!nextTrack) break;
+        attemptedIds.add(nextTrack.id);
+
+        const res = await enrichTrack(nextTrack, { signal });
+        if (res.status === 'offline') break;
+
+        if (res.metadataChanged) {
+          engineRef.current?.updateCurrentTrackMetadata(res.updatedTrack);
+        }
+
+        setTracks((prev) =>
+          prev.map((item) => (item.id === res.updatedTrack.id ? res.updatedTrack : item)),
+        );
+        if (res.lyricsUpdated) {
+          setCachedLyricsIds((prev) => {
+            const next = new Set(prev);
+            next.add(res.updatedTrack.id);
+            return next;
+          });
+        }
+        if (res.metadataChanged) {
+          const logs = await db.listeningLogs.orderBy('timestamp').toArray();
+          setListeningLogs(logs);
+        }
+
+        await new Promise<void>((resolve) => {
+          window.setTimeout(resolve, 350);
+        });
+      }
+    } catch (err) {
+      if (!(err instanceof DOMException && err.name === 'AbortError')) {
+        // Leave remaining tracks pending for next online cycle
+      }
+    } finally {
+      enrichmentRunningRef.current = false;
+      if (!signal?.aborted) {
+        setIsEnriching(false);
+      }
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!isOnline || !hasPendingEnrichment) return;
+    const controller = new AbortController();
+    void runEnrichmentQueue(controller.signal);
+    return () => {
+      controller.abort();
+    };
+  }, [isOnline, hasPendingEnrichment, runEnrichmentQueue]);
 
   const baseQueueTracks = useMemo(() => {
     if (!activePlaylistId) return tracks;
@@ -422,6 +513,10 @@ export function App() {
               tracks={tracks}
               currentTrackId={snapshot.currentTrack?.id ?? null}
               isPlaying={snapshot.isPlaying}
+              isOnline={isOnline}
+              isEnriching={isEnriching}
+              pendingCount={pendingTracks.length}
+              onRetryEnrichment={() => void runEnrichmentQueue()}
               onSelectTrack={handleSelectLibraryTrack}
               onDeleteTrack={handleDeleteTrack}
               onLibraryChanged={refreshData}

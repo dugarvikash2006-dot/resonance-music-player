@@ -1,5 +1,5 @@
 import { useRef, useState, type ChangeEvent } from 'react';
-import { FolderOpen, FileAudio, Play, Trash2 } from 'lucide-react';
+import { CloudOff, FileAudio, FolderOpen, Play, RefreshCw, Trash2 } from 'lucide-react';
 import type { TrackRecord } from '../db/db';
 import { importAudioFiles, type ImportProgress } from '../utils/importer';
 import { formatDuration } from '../utils/format';
@@ -9,6 +9,10 @@ interface LibraryPanelProps {
   tracks: TrackRecord[];
   currentTrackId: string | null;
   isPlaying: boolean;
+  isOnline: boolean;
+  isEnriching: boolean;
+  pendingCount: number;
+  onRetryEnrichment: () => void;
   onSelectTrack: (track: TrackRecord) => void;
   onDeleteTrack: (trackId: string) => void;
   onLibraryChanged: () => Promise<void>;
@@ -18,6 +22,10 @@ export function LibraryPanel({
   tracks,
   currentTrackId,
   isPlaying,
+  isOnline,
+  isEnriching,
+  pendingCount,
+  onRetryEnrichment,
   onSelectTrack,
   onDeleteTrack,
   onLibraryChanged,
@@ -64,7 +72,32 @@ export function LibraryPanel({
           </p>
         </div>
 
-        <div className="flex items-center gap-2.5">
+        <div className="flex flex-wrap items-center gap-2.5">
+          {pendingCount > 0 && (
+            <button
+              type="button"
+              onClick={onRetryEnrichment}
+              disabled={!isOnline || isEnriching}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-800 bg-zinc-950/70 px-2.5 py-1.5 text-[11px] text-zinc-400 transition-colors hover:border-zinc-700 hover:text-zinc-200 disabled:opacity-70"
+            >
+              {!isOnline ? (
+                <>
+                  <CloudOff className="h-3 w-3" />
+                  Waiting for internet ({pendingCount})
+                </>
+              ) : isEnriching ? (
+                <>
+                  <RefreshCw className="h-3 w-3 animate-spin" />
+                  Syncing metadata &amp; lyrics ({pendingCount})
+                </>
+              ) : (
+                <>
+                  <RefreshCw className="h-3 w-3" />
+                  Sync pending ({pendingCount})
+                </>
+              )}
+            </button>
+          )}
           <input
             ref={filesInputRef}
             type="file"
