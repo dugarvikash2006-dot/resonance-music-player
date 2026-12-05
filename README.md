@@ -28,6 +28,7 @@ Implemented via `MusicPlayerDB` (`Dexie`):
 - **`listeningLogs`**: `id`, `trackId`, `artist`, `timestamp`, `secondsPlayed`, `completionRatio`, `skippedEarly`, `seekForwardCount`, `seekBackCount`, `audioMode` (`"normal" | "slowed_reverb"`), `timeBucket` (`"morning" | "afternoon" | "evening" | "late_night"`)
 - **`tasteWeights`**: `id` (composite key `${featureKey}::${audioMode}::${timeBucket}`), `featureKey`, `audioMode`, `timeBucket`, `weight`, `updatedAt`
 - **`lyricsCache`**: `trackId`, `plainLyrics?`, `syncedLyrics?`, `fetchedAt`
+- **`syncedFolders`**: `id`, `name`, `handle` (`FileSystemDirectoryHandle`), `lastSyncedAt?`, `updatedAt` (Dexie v2)
 
 ### 2. Web Audio API DSP Chain (`src/audio/audioEngine.ts`)
 
@@ -38,9 +39,9 @@ Implemented via `MusicPlayerDB` (`Dexie`):
 - Sleep Timer with smooth Master Gain fade-out during the final 10 seconds.
 - `navigator.mediaSession` integration for macOS media keys, lock-screen metadata, and seek controls, revoking `URL.createObjectURL` instances on every track transition and cleanup.
 
-### 3. Local File & Folder Importer (`src/utils/importer.ts`)
+### 3. Local File & Folder Importer (`src/utils/importer.ts`, `src/utils/folderSync.ts`)
 
-- Imports `.m4a`, `.mp3`, `.mp4`, and browser-supported `audio/*` files via single-file or folder (`webkitdirectory`) selection.
+- Imports `.m4a`, `.mp3`, `.mp4`, and browser-supported `audio/*` files via single-file selection, folder (`webkitdirectory`) selection, or persistent **One-Click Folder Sync** (`window.showDirectoryPicker` stored in IndexedDB `db.syncedFolders` on Chromium browsers).
 - Parses tags, duration, BPM, and embedded cover artwork locally using `music-metadata` (`parseBlob` + `selectCover`), deduplicates by file signature, and persists in batches to IndexedDB (`db.tracks`).
 
 ### 4. Library UX, Visuals & Synced Lyrics (Phase 3)

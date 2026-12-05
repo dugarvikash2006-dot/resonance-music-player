@@ -1,6 +1,6 @@
 import { parseBlob, selectCover } from 'music-metadata';
-import { db, type TrackRecord } from '../db/db';
-import { stripFileExtension } from './format';
+import { db, type TrackRecord } from '../db/db.ts';
+import { stripFileExtension } from './format.ts';
 
 const SUPPORTED_EXTENSIONS = new Set(['.m4a', '.mp3', '.mp4', '.aac', '.wav', '.flac', '.ogg', '.webm']);
 

@@ -53,6 +53,30 @@ export interface TasteWeightRecord {
   updatedAt: number;
 }
 
+export interface DirectoryHandleLike {
+  readonly name: string;
+  readonly kind: 'directory';
+  values(): AsyncIterableIterator<FileSystemHandleLike>;
+  queryPermission?(descriptor?: { mode?: 'read' | 'readwrite' }): Promise<'granted' | 'denied' | 'prompt'>;
+  requestPermission?(descriptor?: { mode?: 'read' | 'readwrite' }): Promise<'granted' | 'denied' | 'prompt'>;
+}
+
+export type FileSystemHandleLike =
+  | DirectoryHandleLike
+  | {
+      readonly name: string;
+      readonly kind: 'file';
+      getFile(): Promise<File>;
+    };
+
+export interface SyncedFolderRecord {
+  id: string;
+  name: string;
+  handle: DirectoryHandleLike;
+  lastSyncedAt?: number;
+  updatedAt: number;
+}
+
 export interface LyricsCacheRecord {
   trackId: string;
   plainLyrics?: string;
@@ -74,6 +98,7 @@ export class MusicPlayerDB extends Dexie {
   listeningLogs!: EntityTable<ListeningLogRecord, 'id'>;
   tasteWeights!: EntityTable<TasteWeightRecord, 'id'>;
   lyricsCache!: EntityTable<LyricsCacheRecord, 'trackId'>;
+  syncedFolders!: EntityTable<SyncedFolderRecord, 'id'>;
 
   constructor(name = 'adaptive_music_player_db') {
     super(name);
@@ -84,6 +109,15 @@ export class MusicPlayerDB extends Dexie {
       listeningLogs: 'id, trackId, artist, timestamp, audioMode, timeBucket, skippedEarly',
       tasteWeights: 'id, featureKey, audioMode, timeBucket, updatedAt',
       lyricsCache: 'trackId, fetchedAt',
+    });
+
+    this.version(2).stores({
+      tracks: 'id, title, artist, album, addedAt',
+      playlists: 'id, name, *trackIds, createdAt, updatedAt',
+      listeningLogs: 'id, trackId, artist, timestamp, audioMode, timeBucket, skippedEarly',
+      tasteWeights: 'id, featureKey, audioMode, timeBucket, updatedAt',
+      lyricsCache: 'trackId, fetchedAt',
+      syncedFolders: 'id, name, updatedAt',
     });
   }
 }

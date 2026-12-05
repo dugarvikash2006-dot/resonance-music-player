@@ -1,7 +1,25 @@
-import { useRef, useState, type ChangeEvent } from 'react';
-import { CloudOff, FileAudio, FolderOpen, Play, Radio, RefreshCw, Trash2 } from 'lucide-react';
-import type { TrackRecord } from '../db/db';
+import { useEffect, useRef, useState, type ChangeEvent } from 'react';
+import {
+  CloudOff,
+  FileAudio,
+  FolderOpen,
+  FolderSync,
+  Play,
+  Radio,
+  RefreshCw,
+  Trash2,
+  X,
+} from 'lucide-react';
+import type { SyncedFolderRecord, TrackRecord } from '../db/db';
 import { importAudioFiles, type ImportProgress } from '../utils/importer';
+import {
+  getLinkedSyncFolder,
+  isFolderSyncSupported,
+  linkAndSyncFolder,
+  resyncLinkedFolder,
+  unlinkSyncFolder,
+  type FolderSyncResult,
+} from '../utils/folderSync';
 import { formatDuration } from '../utils/format';
 import { CoverArt } from './CoverArt';
 
@@ -36,6 +54,67 @@ export function LibraryPanel({
   const folderInputRef = useRef<HTMLInputElement | null>(null);
   const [progress, setProgress] = useState<ImportProgress | null>(null);
   const [summary, setSummary] = useState<string | null>(null);
+  const [linkedFolder, setLinkedFolder] = useState<SyncedFolderRecord | null>(null);
+  const [isSyncingFolder, setIsSyncingFolder] = useState(false);
+  const folderSyncSupported = isFolderSyncSupported();
+
+  useEffect(() => {
+    if (!folderSyncSupported) return;
+    let cancelled = false;
+    getLinkedSyncFolder()
+      .then((record) => {
+        if (!cancelled) {
+          setLinkedFolder(record ?? null);
+        }
+      })
+      .catch(() => {
+        // Ignore storage read failure
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [folderSyncSupported]);
+
+  function formatImportSummary(prefix: string, added: number, skipped: number): string {
+    if (added === 0 && skipped === 0) {
+      return `${prefix}: no supported audio files (.m4a, .mp3, .mp4) found.`;
+    }
+    return `${prefix}: added ${added} track${added === 1 ? '' : 's'}${
+      skipped > 0 ? `, ${skipped} already in library` : ''
+    }.`;
+  }
+
+  async function runFolderSync(action: () => Promise<FolderSyncResult | null>) {
+    setSummary(null);
+    setIsSyncingFolder(true);
+    try {
+      const result = await action();
+      const updated = await getLinkedSyncFolder();
+      setLinkedFolder(updated ?? null);
+      await onLibraryChanged();
+      if (result) {
+        setSummary(
+          formatImportSummary(`Synced "${result.folderName}"`, result.added, result.skipped),
+        );
+      }
+    } catch (err) {
+      if (err instanceof DOMException && err.name === 'AbortError') return;
+      if (err instanceof DOMException && err.name === 'NotFoundError') {
+        setSummary('Linked folder could not be found on disk — try linking it again.');
+        return;
+      }
+      setSummary(err instanceof Error ? err.message : 'Failed to sync linked folder.');
+    } finally {
+      setIsSyncingFolder(false);
+      setProgress(null);
+    }
+  }
+
+  async function handleUnlinkFolder() {
+    await unlinkSyncFolder();
+    setLinkedFolder(null);
+    setSummary('Unlinked synced folder.');
+  }
 
   async function handleFiles(event: ChangeEvent<HTMLInputElement>) {
     const files = event.target.files;
@@ -48,19 +127,15 @@ export function LibraryPanel({
     try {
       const result = await importAudioFiles(fileArray, setProgress);
       await onLibraryChanged();
-      setSummary(
-        result.added === 0 && result.skipped === 0
-          ? 'No supported audio files (.m4a, .mp3, .mp4) found.'
-          : `Imported ${result.added} track${result.added === 1 ? '' : 's'}${
-              result.skipped > 0 ? `, skipped ${result.skipped} duplicate${result.skipped === 1 ? '' : 's'}` : ''
-            }.`,
-      );
+      setSummary(formatImportSummary('Import complete', result.added, result.skipped));
     } catch (err) {
       setSummary(err instanceof Error ? err.message : 'Failed to import audio files.');
     } finally {
       setProgress(null);
     }
   }
+
+  const isBusy = progress !== null || isSyncingFolder;
 
   return (
     <section className="rounded-xl border border-zinc-800/80 bg-zinc-900/40 p-6">
@@ -124,7 +199,7 @@ export function LibraryPanel({
 
           <button
             type="button"
-            disabled={progress !== null}
+            disabled={isBusy}
             onClick={() => filesInputRef.current?.click()}
             className="inline-flex items-center gap-2 rounded-lg border border-zinc-700/80 bg-zinc-100 px-3 py-1.5 text-xs font-medium text-zinc-950 transition-colors hover:bg-white disabled:opacity-50"
           >
@@ -132,9 +207,48 @@ export function LibraryPanel({
             Import Files
           </button>
 
+          {folderSyncSupported &&
+            (linkedFolder ? (
+              <div className="inline-flex items-center rounded-lg border border-zinc-700 bg-zinc-900">
+                <button
+                  type="button"
+                  disabled={isBusy}
+                  onClick={() => runFolderSync(() => resyncLinkedFolder(setProgress))}
+                  title={`Scan "${linkedFolder.name}" for new audio files`}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-zinc-100 transition-colors hover:bg-zinc-800 disabled:opacity-50"
+                >
+                  <FolderSync
+                    className={`h-3.5 w-3.5 ${isSyncingFolder ? 'animate-pulse' : ''}`}
+                  />
+                  <span className="max-w-36 truncate">Sync &ldquo;{linkedFolder.name}&rdquo;</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={isBusy}
+                  onClick={handleUnlinkFolder}
+                  aria-label="Unlink synced folder"
+                  title="Unlink synced folder"
+                  className="border-l border-zinc-800 px-2 py-1.5 text-zinc-500 transition-colors hover:text-zinc-200 disabled:opacity-50"
+                >
+                  <X className="h-3 w-3" />
+                </button>
+              </div>
+            ) : (
+              <button
+                type="button"
+                disabled={isBusy}
+                onClick={() => runFolderSync(() => linkAndSyncFolder(setProgress))}
+                title="Pick a Mac folder once to resync new downloads in one click"
+                className="inline-flex items-center gap-2 rounded-lg border border-zinc-700 bg-zinc-900 px-3 py-1.5 text-xs font-medium text-zinc-100 transition-colors hover:border-zinc-600 hover:bg-zinc-800 disabled:opacity-50"
+              >
+                <FolderSync className="h-3.5 w-3.5" />
+                Link Sync Folder
+              </button>
+            ))}
+
           <button
             type="button"
-            disabled={progress !== null}
+            disabled={isBusy}
             onClick={() => folderInputRef.current?.click()}
             className="inline-flex items-center gap-2 rounded-lg border border-zinc-800 bg-zinc-900 px-3 py-1.5 text-xs font-medium text-zinc-200 transition-colors hover:border-zinc-700 hover:bg-zinc-800 disabled:opacity-50"
           >
