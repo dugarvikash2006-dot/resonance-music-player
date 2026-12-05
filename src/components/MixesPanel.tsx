@@ -9,6 +9,7 @@ import type {
 import { buildCuratedMixes, type CuratedMix } from '../engine/tasteMath';
 import { getTimeBucket } from '../utils/analytics';
 import { formatDuration } from '../utils/format';
+import { LastfmDiscovery } from './LastfmDiscovery';
 
 interface MixesPanelProps {
   tracks: TrackRecord[];
@@ -19,6 +20,7 @@ interface MixesPanelProps {
   activeMixId: string | null;
   activeRadioSeedId: string | null;
   onPlayMix: (mix: CuratedMix, startTrackId?: string) => void;
+  onPlayTrack: (track: TrackRecord) => void;
   onStartVibeRadio: (seedTrack: TrackRecord) => void;
   onClearSpecialQueue: () => void;
 }
@@ -39,6 +41,7 @@ export function MixesPanel({
   activeMixId,
   activeRadioSeedId,
   onPlayMix,
+  onPlayTrack,
   onStartVibeRadio,
   onClearSpecialQueue,
 }: MixesPanelProps) {
@@ -238,6 +241,12 @@ export function MixesPanel({
           </div>
         )}
       </section>
+
+      <LastfmDiscovery
+        seedTrack={seedTrack}
+        allTracks={tracks}
+        onPlayTrack={onPlayTrack}
+      />
     </div>
   );
 }

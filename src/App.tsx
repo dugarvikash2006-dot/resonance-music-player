@@ -700,6 +700,7 @@ export function App() {
               activeMixId={specialQueue?.kind === 'mix' ? specialQueue.mixId : null}
               activeRadioSeedId={specialQueue?.kind === 'radio' ? specialQueue.seedId : null}
               onPlayMix={(mix, startId) => void handlePlayMix(mix, startId)}
+              onPlayTrack={(track) => void handleSelectLibraryTrack(track)}
               onStartVibeRadio={(seed) => void handleStartVibeRadio(seed)}
               onClearSpecialQueue={() => setSpecialQueue(null)}
             />
