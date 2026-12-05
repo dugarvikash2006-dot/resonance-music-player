@@ -7,7 +7,6 @@ import { getLyricsForTrack } from '../utils/lyrics';
 interface LyricsPanelProps {
   track: TrackRecord | null;
   currentTime: number;
-  lyricsRevision?: number;
   onSeek: (seconds: number) => void;
   onRefreshMetadataAndLyrics?: (track: TrackRecord) => Promise<TrackRecord | void>;
 }
@@ -15,7 +14,6 @@ interface LyricsPanelProps {
 export function LyricsPanel({
   track,
   currentTime,
-  lyricsRevision = 0,
   onSeek,
   onRefreshMetadataAndLyrics,
 }: LyricsPanelProps) {
@@ -62,7 +60,7 @@ export function LyricsPanel({
     return () => {
       requestAbortRef.current?.abort();
     };
-  }, [track?.id, track?.artist, track?.title, lyricsRevision]);
+  }, [track?.id, track?.artist, track?.title]);
 
   const syncedLines = useMemo(
     () => (record?.syncedLyrics ? parseLrc(record.syncedLyrics) : []),

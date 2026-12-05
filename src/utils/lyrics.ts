@@ -1,5 +1,4 @@
 import { db, type LyricsCacheRecord, type TrackRecord } from '../db/db';
-import { localizeLyricsText } from './lyricsTransform';
 import {
   buildDeduplicatedKeywordQuery,
   cleanTrackFilename,
@@ -32,27 +31,11 @@ function buildSearchParams(track: TrackRecord): URLSearchParams {
   return params;
 }
 
-async function toLocalizedCacheRecord(
-  trackId: string,
-  payload: LrclibResponse | null,
-  signal?: AbortSignal,
-): Promise<LyricsCacheRecord> {
-  const plainRaw = payload?.plainLyrics?.trim() || undefined;
-  const syncedRaw = payload?.syncedLyrics?.trim() || undefined;
-
-  if (!plainRaw && !syncedRaw) {
-    return { trackId, fetchedAt: Date.now() };
-  }
-
-  const localized = await localizeLyricsText(
-    { syncedLyrics: syncedRaw, plainLyrics: plainRaw },
-    signal,
-  );
-
+function toCacheRecord(trackId: string, payload: LrclibResponse | null): LyricsCacheRecord {
   return {
     trackId,
-    plainLyrics: localized.plainLyrics,
-    syncedLyrics: localized.syncedLyrics,
+    plainLyrics: payload?.plainLyrics?.trim() || undefined,
+    syncedLyrics: payload?.syncedLyrics?.trim() || undefined,
     fetchedAt: Date.now(),
   };
 }
@@ -128,7 +111,7 @@ export async function getLyricsForTrack(
 
     if (res.ok) {
       const data = (await res.json()) as LrclibResponse;
-      const record = await toLocalizedCacheRecord(track.id, data, options.signal);
+      const record = toCacheRecord(track.id, data);
       await db.lyricsCache.put(record);
       return { record, source: 'network' };
     }
@@ -162,7 +145,7 @@ export async function getLyricsForTrack(
         best = await queryLrclibQ(q3, track.duration, options.signal);
       }
 
-      const record = await toLocalizedCacheRecord(track.id, best, options.signal);
+      const record = toCacheRecord(track.id, best);
       await db.lyricsCache.put(record);
       return { record, source: 'network' };
     }
